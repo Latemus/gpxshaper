@@ -51,7 +51,8 @@ def search_cli(argv):
     run = run_search(params, Path(args.out))
     for i, c in enumerate(run["results"], 1):
         print(f"  #{i}  {c['length_km']:6.2f} km  {c['laps']} lap(s)  shape err {c['shape_err']:4.0f} m "
-              f"({c['shape_err_rel'] * 100:.1f}%)  reuse {c['repeat'] * 100:3.0f}%  lights {c['signals']}")
+              f"({c['shape_err_rel'] * 100:.1f}%)  reuse {c['repeat'] * 100:3.0f}%  lights {c['signals']}"
+              + (f"  gain {c['gain_m']:.0f} m" if c.get("gain_m") is not None else ""))
     print(f"Saved run {run['id']} -> {(Path(args.out) / 'index.html').resolve()}")
 
 

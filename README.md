@@ -81,6 +81,16 @@ each lap count; the map shows one lap and the GPX contains all laps.
 Other options: `--profile bike`, `--country se`, `--rotations -30,0,30`,
 `--candidates 20`, `--top 5`. OSM downloads are cached in `cache/`.
 
+### Elevation
+
+Each result shows its elevation gain (total and per lap) and a small elevation
+profile, and the GPX files include `<ele>` for every point. Elevations come
+from the free Open-Meteo API (Copernicus DEM, ~90 m grid) and are cached in
+`cache/elevation.json`. The DEM includes tree and building heights, so the
+profile is smoothed (~200 m) and climbs under 3 m are ignored; on a test loop
+this matched EU-DEM 25 m data within ~10 %. Treat the gain as an estimate
+(roughly ±30 %). If the lookup fails, routes are still saved without elevation.
+
 ## How it works
 
 1. **Network** – fetches foot (or bike) ways from Overpass and builds a graph

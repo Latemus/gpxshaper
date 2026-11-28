@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import elevation
 from .export import route_latlon, template_latlon, write_run
 from .fit import ShapeFitter
 from .geocode import geocode
@@ -170,7 +171,7 @@ def run_search(params: dict, out: Path, progress=None, should_cancel=None,
     total = len(p["laps"]) * p["candidates"]
     for laps in p["laps"]:
         fitter.target = target / laps
-        label = f"{laps} lap{'s' if laps > 1 else ''} × {fitter.target / 1000:.2f} km"
+        label = f"{laps} lap{'s' if laps > 1 else ''} x {fitter.target / 1000:.2f} km"
         step(0.12 + 0.86 * n_routed / total, f"{label}: searching placements")
         cands = fitter.coarse_search(p["max_center_km"] * 1000, grid, rotations, scale_factors)
         picks = fitter.pick_distinct(cands, p["candidates"], min_sep=fitter.width_of(cands[0]) * 0.2)
@@ -189,14 +190,26 @@ def run_search(params: dict, out: Path, progress=None, should_cancel=None,
     chosen += [lr for lr in results if all(lr[1] is not c[1] for c in chosen)]
     chosen = sorted(chosen[: max(p["top"], len(p["laps"]))], key=lambda lr: lr[1].score)
 
-    step(0.99, "Saving results")
     now = dt.datetime.now()
     gpx_files, items = {}, []
+    elev_error = None
     for i, (laps, r) in enumerate(chosen, 1):
         lap = route_latlon(G, r)
         gpx_name = f"{p['shape']}_{p['distance']:g}km_{laps}lap_{i}.gpx"
-        gpx_files[gpx_name] = lap + lap[1:] * (laps - 1)
+        ele_info, lap_ele = None, None
+        if elev_error is None:
+            step(0.95 + 0.04 * (i - 1) / len(chosen), f"Fetching elevation for route {i}/{len(chosen)}")
+            try:
+                ele_info, lap_ele = elevation.profile(lap)
+            except Exception as e:  # elevation is a nice-to-have; keep the routes
+                elev_error = str(e)
+                say(0.97, f"Elevation unavailable ({e}); continuing without it")
+        full = lap + lap[1:] * (laps - 1)
+        full_ele = lap_ele + lap_ele[1:] * (laps - 1) if lap_ele else None
+        gpx_files[gpx_name] = (full, full_ele)
         items.append({
+            "elevation": ele_info,
+            "gain_m": ele_info["gain_m"] * laps if ele_info else None,
             "route": lap, "template": template_latlon(proj, r), "gpx": gpx_name, "laps": laps,
             "lap_km": r.length / 1000, "length_km": r.length * laps / 1000, "shape_err": r.shape_err,
             "shape_err_rel": r.shape_err_rel, "repeat": r.repeat, "width": r.width,
@@ -207,6 +220,7 @@ def run_search(params: dict, out: Path, progress=None, should_cancel=None,
                            if G.nodes[b]["signal"] and not G.nodes[a]["signal"]],
         })
 
+    step(0.99, "Saving results")
     settings = {
         "location": place_name, "lat": p["lat"], "lon": p["lon"],
         "address": p["address"], "postcode": p["postcode"], "country": p["country"],

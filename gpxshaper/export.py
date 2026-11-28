@@ -14,8 +14,12 @@ def template_latlon(proj, c):
     return pts + pts[:1]
 
 
-def write_gpx(path: Path, name: str, latlon):
-    pts = "\n".join(f'      <trkpt lat="{la:.7f}" lon="{lo:.7f}"/>' for la, lo in latlon)
+def write_gpx(path: Path, name: str, latlon, ele=None):
+    if ele:
+        pts = "\n".join(f'      <trkpt lat="{la:.7f}" lon="{lo:.7f}"><ele>{e:.1f}</ele></trkpt>'
+                        for (la, lo), e in zip(latlon, ele))
+    else:
+        pts = "\n".join(f'      <trkpt lat="{la:.7f}" lon="{lo:.7f}"/>' for la, lo in latlon)
     path.write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<gpx version="1.1" creator="gpxshaper" '
@@ -35,11 +39,12 @@ def _js(name: str, data) -> str:
 
 def write_run(out: Path, run: dict, gpx_files: dict) -> Path:
     """Store one generation round in out/runs/<id>/ and refresh the history
-    index and the viewer page. `gpx_files` maps file name -> lat/lon list."""
+    index and the viewer page. `gpx_files` maps file name -> (lat/lon list,
+    elevation list or None)."""
     run_dir = out / "runs" / run["id"]
     run_dir.mkdir(parents=True, exist_ok=True)
-    for name, latlon in gpx_files.items():
-        write_gpx(run_dir / name, name.rsplit(".", 1)[0], latlon)
+    for name, (latlon, ele) in gpx_files.items():
+        write_gpx(run_dir / name, name.rsplit(".", 1)[0], latlon, ele)
     (run_dir / "run.json").write_text(json.dumps(run, ensure_ascii=False), encoding="utf-8")
     # .js twin so the viewer also works when opened straight from disk (file://)
     (run_dir / "run.js").write_text(_js("GPXSHAPER_RUN", run), encoding="utf-8")
@@ -61,7 +66,7 @@ def list_runs(out: Path) -> list:
             "id": r["id"], "created": r["created"], "title": r["title"],
             "settings": r["settings"], "duration_s": r.get("duration_s"),
             "n_routed": r.get("n_routed"), "n_results": len(r["results"]),
-            "best": best and {k: best[k] for k in ("length_km", "laps", "lap_km", "shape_err_rel", "signals")},
+            "best": best and {k: best.get(k) for k in ("length_km", "laps", "lap_km", "shape_err_rel", "signals", "gain_m")},
         })
     runs.sort(key=lambda r: r["created"], reverse=True)
     return runs
