@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlparse
 from .export import VIEWER, list_runs
 from .geocode import geocode
 from .pipeline import DEFAULTS, Cancelled, GraphCache, normalise, run_search
-from .planner import Planner
+from .planner import Planner, Superseded
 from .shapes import SHAPES
 
 CONTENT_TYPES = {".js": "application/javascript; charset=utf-8", ".json": "application/json; charset=utf-8",
@@ -68,7 +68,7 @@ class JobRunner:
         except Cancelled:
             with self.lock:
                 job.update(state="cancelled", message="Search cancelled")
-        except Exception as e:  # report to the page
+        except (Exception, SystemExit) as e:  # report to the page (SystemExit: lookup failures)
             traceback.print_exc()
             with self.lock:
                 job.update(state="error", error=str(e) or type(e).__name__, message="Search failed")
@@ -175,6 +175,8 @@ def make_handler(out: Path, runner: JobRunner, planner: Planner):
             if path == "/api/plan/route":
                 try:
                     return self._json(planner.plan(self._body()))
+                except Superseded:
+                    return self._json({"error": "superseded by a newer edit", "superseded": True}, 409)
                 except (ValueError, TypeError, KeyError) as e:
                     return self._json({"error": f"Invalid sketch: {e}"}, 400)
                 except Exception as e:

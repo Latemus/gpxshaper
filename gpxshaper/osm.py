@@ -2,6 +2,7 @@
 import hashlib
 import json
 import math
+import time
 from pathlib import Path
 
 import networkx as nx
@@ -59,46 +60,104 @@ def _bbox(lat: float, lon: float, radius_m: int) -> str:
     return f"{lat - dlat:.5f},{lon - dlon:.5f},{lat + dlat:.5f},{lon + dlon:.5f}"
 
 
-def _overpass(query: str) -> dict:
-    key = hashlib.sha1(query.encode()).hexdigest()[:16]
-    CACHE_DIR.mkdir(exist_ok=True)
-    cache_file = CACHE_DIR / f"overpass_{key}.json"
-    if cache_file.exists():
-        return json.loads(cache_file.read_text(encoding="utf-8"))
+class OSMDownloadError(RuntimeError):
+    """Map data could not be downloaded from any Overpass server."""
 
+
+def _overpass_cached(query: str):
+    f = CACHE_DIR / f"overpass_{hashlib.sha1(query.encode()).hexdigest()[:16]}.json"
+    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
+
+
+def _post(query: str, timeout=(10, 120)) -> dict:
     last_err = None
     for url in OVERPASS_URLS:
         try:
-            print(f"  fetching OSM data from {url} ...")
-            r = requests.post(url, data={"data": query}, timeout=240,
+            print(f"  fetching OSM data from {url} ...", flush=True)
+            r = requests.post(url, data={"data": query}, timeout=timeout,
                               headers={"User-Agent": "gpxshaper/0.1"})
             r.raise_for_status()
-            data = r.json()
-            cache_file.write_text(json.dumps(data), encoding="utf-8")
-            return data
+            return r.json()
         except Exception as e:  # try next mirror
             last_err = e
-            print(f"  failed: {e}")
-    raise SystemExit(f"Could not fetch OSM data: {last_err}")
+            print(f"  failed: {e}", flush=True)
+    raise OSMDownloadError(f"OpenStreetMap servers are not responding ({last_err})")
 
 
-def _fetch(lat: float, lon: float, radius_m: int, profile: str) -> dict:
+# --- map data in fixed tiles -------------------------------------------
+# Small requests succeed far more often on busy Overpass servers than one big
+# one, and a tile downloaded once is reused by every later search or plan.
+TILE_LAT, TILE_LON = 0.04, 0.08          # ~4.4 km x 4.2 km at 61.5 N
+TILE_DIR = CACHE_DIR / "tiles"
+ALL_HIGHWAYS = sorted({h for prof in PROFILES.values() for h in prof})
+RETRY_AFTER_S = 90                       # don't hammer servers that just failed
+_tile_failed = {}
+
+
+def _tile_query(i: int, j: int) -> str:
+    s, w = i * TILE_LAT, j * TILE_LON
+    bbox = f"{s:.5f},{w:.5f},{s + TILE_LAT:.5f},{w + TILE_LON:.5f}"
+    return (f'[out:json][timeout:90][bbox:{bbox}];'
+            f'(way[highway~"^({"|".join(ALL_HIGHWAYS)})$"];'
+            f'node[highway=traffic_signals];node[crossing=traffic_signals];node["crossing:signals"=yes];);'
+            f'out body qt;>;out skel qt;')
+
+
+def _tile(i: int, j: int) -> dict:
+    f = TILE_DIR / f"t1_{i}_{j}.json"
+    if f.exists():
+        return json.loads(f.read_text(encoding="utf-8"))
+    failed = _tile_failed.get((i, j))
+    if failed and time.time() - failed[0] < RETRY_AFTER_S:
+        raise OSMDownloadError(f"{failed[1]} - try again in a minute")
+    try:
+        data = _post(_tile_query(i, j))
+    except OSMDownloadError as e:
+        _tile_failed[(i, j)] = (time.time(), str(e))
+        raise
+    TILE_DIR.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(data), encoding="utf-8")
+    return data
+
+
+def _tiles_for(lat: float, lon: float, radius_m: float):
+    dlat = radius_m / 110_540.0
+    dlon = radius_m / (111_320.0 * math.cos(math.radians(lat)))
+    return [(i, j)
+            for i in range(math.floor((lat - dlat) / TILE_LAT), math.floor((lat + dlat) / TILE_LAT) + 1)
+            for j in range(math.floor((lon - dlon) / TILE_LON), math.floor((lon + dlon) / TILE_LON) + 1)]
+
+
+def _fetch_area(lat: float, lon: float, radius_m: int, profile: str):
+    """(elements, signal lat/lons) for the area. Uses an older single-query
+    download from the cache when one exists, otherwise tiles."""
     highways = "|".join(PROFILES[profile])
-    return _overpass(
-        f'[out:json][timeout:180][bbox:{_bbox(lat, lon, radius_m)}];'
-        f'way[highway~"^({highways})$"];'
-        f'out body qt;>;out skel qt;'
-    )
+    old_paths = _overpass_cached(f'[out:json][timeout:180][bbox:{_bbox(lat, lon, radius_m)}];'
+                                 f'way[highway~"^({highways})$"];out body qt;>;out skel qt;')
+    old_sig = _overpass_cached(f'[out:json][timeout:120][bbox:{_bbox(lat, lon, radius_m)}];'
+                               f'(node[highway=traffic_signals];node[crossing=traffic_signals];'
+                               f'node["crossing:signals"=yes];);out skel qt;')
+    if old_paths is not None and old_sig is not None:
+        return old_paths["elements"], [(e["lat"], e["lon"]) for e in old_sig["elements"] if e["type"] == "node"]
 
-
-def _fetch_signals(lat: float, lon: float, radius_m: int) -> list:
-    """Traffic-light nodes: junction signals and signalled crossings."""
-    data = _overpass(
-        f'[out:json][timeout:120][bbox:{_bbox(lat, lon, radius_m)}];'
-        f'(node[highway=traffic_signals];node[crossing=traffic_signals];'
-        f'node["crossing:signals"=yes];);out skel qt;'
-    )
-    return [(el["lat"], el["lon"]) for el in data["elements"] if el["type"] == "node"]
+    tiles = _tiles_for(lat, lon, radius_m)
+    todo = [t for t in tiles if not (TILE_DIR / f"t1_{t[0]}_{t[1]}.json").exists()]
+    if todo:
+        print(f"  downloading {len(todo)} of {len(tiles)} map tiles", flush=True)
+    ways, nodes, signals = {}, {}, {}
+    for n, (i, j) in enumerate(tiles, 1):
+        if (i, j) in todo:
+            print(f"  tile {todo.index((i, j)) + 1}/{len(todo)}", flush=True)
+        for el in _tile(i, j)["elements"]:
+            if el["type"] == "way":
+                ways[el["id"]] = el
+            elif el["type"] == "node":
+                nodes[el["id"]] = el
+                t = el.get("tags")
+                if t and (t.get("highway") == "traffic_signals" or t.get("crossing") == "traffic_signals"
+                          or t.get("crossing:signals") == "yes"):
+                    signals[el["id"]] = (el["lat"], el["lon"])
+    return list(ways.values()) + list(nodes.values()), list(signals.values())
 
 
 def _allowed(tags: dict, profile: str) -> bool:
@@ -128,10 +187,10 @@ def load_graph(lat: float, lon: float, radius_m: int, profile: str,
     traffic light); edges carry length (m), cost multiplier, OSM highway type
     'hw' and surface tag, and an integer id 'eid'. `avoid` is a list of (lat, lon, radius_m) circles whose nodes are
     removed from the network."""
-    data = _fetch(lat, lon, radius_m, profile)
+    elements, signals = _fetch_area(lat, lon, radius_m, profile)
     proj = Projection(lat, lon)
     nodes = {}
-    for el in data["elements"]:
+    for el in elements:
         if el["type"] == "node":
             nodes[el["id"]] = (el["lat"], el["lon"])
 
@@ -142,11 +201,11 @@ def load_graph(lat: float, lon: float, radius_m: int, profile: str,
 
     weights = PROFILES[profile]
     G = nx.Graph()
-    for el in data["elements"]:
+    for el in elements:
         if el["type"] != "way":
             continue
         tags = el.get("tags", {})
-        if not _allowed(tags, profile):
+        if tags.get("highway") not in weights or not _allowed(tags, profile):
             continue
         mult = weights.get(tags.get("highway"), 1.5)
         nds = [n for n in el["nodes"] if n in nodes]
@@ -173,7 +232,6 @@ def load_graph(lat: float, lon: float, radius_m: int, profile: str,
     for i, (u, v, d) in enumerate(G.edges(data=True)):
         d["eid"] = i
 
-    signals = _fetch_signals(lat, lon, radius_m)
     ids = list(G.nodes)
     xy = np.array([(G.nodes[n]["x"], G.nodes[n]["y"]) for n in ids])
     flags = np.zeros(len(ids), dtype=bool)

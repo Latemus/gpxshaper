@@ -32,6 +32,10 @@ DEFAULTS = {"profile": "run", "closed": True, "min_km": None, "max_km": None,
             "signal_penalty": 400.0, "corridor": 30.0, "smooth": 1.0}
 
 
+class Superseded(Exception):
+    """A newer request for the same route arrived while this one waited."""
+
+
 class _Area:
     def __init__(self, lat, lon, radius, profile):
         self.lat, self.lon, self.radius, self.profile = lat, lon, radius, profile
@@ -52,6 +56,8 @@ class Planner:
     def __init__(self, keep: int = 2):
         self.areas, self.keep = [], keep
         self.lock = threading.Lock()
+        self.seq_lock = threading.Lock()
+        self.latest = {}
 
     def _area(self, lat, lon, need_r, profile):
         for a in self.areas:
@@ -70,7 +76,16 @@ class Planner:
         return a
 
     def plan(self, params: dict) -> dict:
+        # The page re-plans on every edit. Requests queue behind the lock (a
+        # map download can take minutes), so skip any that a newer edit of
+        # the same route has made pointless.
+        key, seq = params.get("key"), params.get("seq")
+        if key is not None:
+            with self.seq_lock:
+                self.latest[key] = max(seq or 0, self.latest.get(key, 0))
         with self.lock:
+            if key is not None and seq is not None and self.latest.get(key, 0) > seq:
+                raise Superseded()
             return self._plan(params)
 
     def _plan(self, params: dict) -> dict:

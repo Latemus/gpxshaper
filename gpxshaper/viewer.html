@@ -694,7 +694,7 @@ function replan(i, delay = 450){
     }, 4000);
     try {
       const r = await fetchJSON('api/plan/route', {method: 'POST', headers: {'Content-Type': 'application/json'},
-                                                   body: JSON.stringify(planParams(o))});
+                                                   body: JSON.stringify({...planParams(o), key: o.id, seq})});
       if (planSeq[o.id] !== seq) return;  // a newer edit is on its way
       o.result = r;
     } catch (e) {
