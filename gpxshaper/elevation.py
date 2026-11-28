@@ -5,8 +5,8 @@ Two sources:
 * **Finland** – National Land Survey of Finland (Maanmittauslaitos) elevation
   model, from airborne laser scanning: bare ground (no trees or buildings),
   2 m grid, fetched here at 4 m through the open WCS service. Needs a free API
-  key (see README); read from the MML_API_KEY environment variable or the
-  file `.mml-api-key` in the project folder. Licence CC BY 4.0.
+  key (see README); read from `mml-api-key` in the project's `.env` file or
+  the MML_API_KEY environment variable. Licence CC BY 4.0.
 * **Everywhere else, or as a fallback** – Open-Meteo elevation API (Copernicus
   DEM, ~90 m grid, a surface model that includes trees and buildings).
 
@@ -39,14 +39,15 @@ MML_TILE_M = 1000        # cache tiles of 1 km x 1 km (ETRS-TM35FIN grid)
 MML_SCALE = 0.5          # 2 m native -> 4 m cells (250 x 250 per tile)
 MML_DIR = CACHE_DIR / "mml_dem"
 MML_ATTRIBUTION = "Elevation: National Land Survey of Finland, elevation model 2 m (CC BY 4.0)"
-KEY_FILE = Path(__file__).resolve().parent.parent / ".mml-api-key"
+ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
 # Rough bounding box of Finland; points outside never query the MML service.
 FI_BBOX = (59.4, 19.0, 70.2, 31.7)  # lat min, lon min, lat max, lon max
 
 # Per-source processing. Copernicus is noisy (tree/building heights), so it is
-# smoothed harder; these settings matched EU-DEM 25 m within ~10 % on a test
-# loop in Tampere (estimate, roughly +-30 %). The laser-scanned ground model is
-# accurate to well under a metre, so it only needs light smoothing.
+# smoothed harder; on six loops in Tampere it then read 20-40 % below the
+# Finnish ground model. The laser-scanned ground model is accurate to well
+# under a metre (checked: 4 m tile samples within 0.1 m of the 2 m cells), so
+# it only needs light smoothing (~50 m) and 1 m hysteresis.
 SOURCES = {
     "mml": {"label": "National Land Survey of Finland (laser-scanned ground model, 2 m)",
             "sample_m": 10, "smooth_samples": 5, "hysteresis_m": 1.0},
@@ -101,13 +102,30 @@ def lookup_open_meteo(points):
 
 
 # ------------------------------------------------- National Land Survey (MML)
+def _dotenv(path):
+    """Minimal .env reader: KEY=value lines, # comments, optional quotes."""
+    values = {}
+    try:
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+    except OSError:
+        return values
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k = k.strip()
+        if k.startswith("export "):
+            k = k[7:].strip()
+        values[k] = v.strip().strip("'\"")
+    return values
+
+
 def mml_api_key():
     key = os.environ.get("MML_API_KEY", "").strip()
     if not key:
-        try:
-            key = KEY_FILE.read_text(encoding="utf-8").strip()
-        except OSError:
-            key = ""
+        env = _dotenv(ENV_FILE)
+        key = (env.get("mml-api-key") or env.get("MML_API_KEY") or "").strip()
     return key or None
 
 

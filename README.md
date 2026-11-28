@@ -93,8 +93,8 @@ which source a route's elevation came from.
 
 1. Register at <https://omatili.maanmittauslaitos.fi/user/new/avoimet-rajapintapalvelut?lang=en>.
 2. Log in to My Account and create an API key.
-3. Save the key in a file named `.mml-api-key` in the project folder (it is
-   git-ignored), or set the `MML_API_KEY` environment variable.
+3. Put it in a `.env` file in the project folder (git-ignored) as
+   `mml-api-key=<your key>`, or set the `MML_API_KEY` environment variable.
 
 Downloaded 1 km tiles are cached in `cache/mml_dem/`. Data © National Land
 Survey of Finland, licensed under CC BY 4.0 – keep that credit when sharing
@@ -105,7 +105,8 @@ route over a bridge may show a small dip.
 outside Finland) elevations come from the free Open-Meteo API (Copernicus DEM,
 ~90 m grid), cached in `cache/elevation.json`. That DEM includes tree and
 building heights, so the profile is smoothed (~200 m) and climbs under 3 m are
-ignored; treat the gain as an estimate (roughly ±30 %). A route never mixes the
+ignored. On six test loops around Tampere it read 20–40 % lower than the
+Finnish ground model, so treat it as a rough estimate. A route never mixes the
 two sources. If both lookups fail, routes are still saved without elevation.
 
 ## How it works
