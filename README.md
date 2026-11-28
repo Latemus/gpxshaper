@@ -84,12 +84,29 @@ Other options: `--profile bike`, `--country se`, `--rotations -30,0,30`,
 ### Elevation
 
 Each result shows its elevation gain (total and per lap) and a small elevation
-profile, and the GPX files include `<ele>` for every point. Elevations come
-from the free Open-Meteo API (Copernicus DEM, ~90 m grid) and are cached in
-`cache/elevation.json`. The DEM includes tree and building heights, so the
-profile is smoothed (~200 m) and climbs under 3 m are ignored; on a test loop
-this matched EU-DEM 25 m data within ~10 %. Treat the gain as an estimate
-(roughly ±30 %). If the lookup fails, routes are still saved without elevation.
+profile, and the GPX files include `<ele>` for every point. The page shows
+which source a route's elevation came from.
+
+**In Finland** elevations come from the National Land Survey of Finland
+(Maanmittauslaitos) elevation model: laser-scanned bare ground on a 2 m grid
+(fetched at 4 m), so the gain is reliable. It needs a free API key:
+
+1. Register at <https://omatili.maanmittauslaitos.fi/user/new/avoimet-rajapintapalvelut?lang=en>.
+2. Log in to My Account and create an API key.
+3. Save the key in a file named `.mml-api-key` in the project folder (it is
+   git-ignored), or set the `MML_API_KEY` environment variable.
+
+Downloaded 1 km tiles are cached in `cache/mml_dem/`. Data © National Land
+Survey of Finland, licensed under CC BY 4.0 – keep that credit when sharing
+routes or GPX files made with it. Bridges are not part of a ground model, so a
+route over a bridge may show a small dip.
+
+**Elsewhere, or as a fallback** (no key, key rejected, service down, route
+outside Finland) elevations come from the free Open-Meteo API (Copernicus DEM,
+~90 m grid), cached in `cache/elevation.json`. That DEM includes tree and
+building heights, so the profile is smoothed (~200 m) and climbs under 3 m are
+ignored; treat the gain as an estimate (roughly ±30 %). A route never mixes the
+two sources. If both lookups fail, routes are still saved without elevation.
 
 ## How it works
 

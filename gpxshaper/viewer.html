@@ -229,6 +229,9 @@ function elevChart(c){
       </svg>
       <div class="elev-axis"><span>${Math.round(e.min_m)}–${Math.round(e.max_m)} m</span>
         <span>${c.laps > 1 ? 'one lap, ' : ''}${x1.toFixed(1)} km</span></div>
+      <div class="elev-axis">${e.attribution
+        ? 'Elevation © National Land Survey of Finland (CC BY 4.0)'
+        : 'Elevation: Open-Meteo / Copernicus DEM (rough estimate)'}</div>
     </div>`;
 }
 

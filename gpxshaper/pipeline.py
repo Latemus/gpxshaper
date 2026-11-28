@@ -192,7 +192,7 @@ def run_search(params: dict, out: Path, progress=None, should_cancel=None,
 
     now = dt.datetime.now()
     gpx_files, items = {}, []
-    elev_error = None
+    elev_error, elev_notes = None, []
     for i, (laps, r) in enumerate(chosen, 1):
         lap = route_latlon(G, r)
         gpx_name = f"{p['shape']}_{p['distance']:g}km_{laps}lap_{i}.gpx"
@@ -200,7 +200,9 @@ def run_search(params: dict, out: Path, progress=None, should_cancel=None,
         if elev_error is None:
             step(0.95 + 0.04 * (i - 1) / len(chosen), f"Fetching elevation for route {i}/{len(chosen)}")
             try:
-                ele_info, lap_ele = elevation.profile(lap)
+                ele_info, lap_ele = elevation.profile(lap, elev_notes)
+                if elev_notes and i == 1:
+                    say(0.96, f"Elevation from Open-Meteo: {elev_notes[0]}")
             except Exception as e:  # elevation is a nice-to-have; keep the routes
                 elev_error = str(e)
                 say(0.97, f"Elevation unavailable ({e}); continuing without it")
