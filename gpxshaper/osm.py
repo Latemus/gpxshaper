@@ -125,8 +125,8 @@ def load_graph(lat: float, lon: float, radius_m: int, profile: str,
     """Return (graph, projection, signals_latlon).
 
     Graph nodes carry x/y in metres and 'signal' (within signal_radius_m of a
-    traffic light); edges carry length (m), cost multiplier and an integer id
-    'eid'. `avoid` is a list of (lat, lon, radius_m) circles whose nodes are
+    traffic light); edges carry length (m), cost multiplier, OSM highway type
+    'hw' and surface tag, and an integer id 'eid'. `avoid` is a list of (lat, lon, radius_m) circles whose nodes are
     removed from the network."""
     data = _fetch(lat, lon, radius_m, profile)
     proj = Projection(lat, lon)
@@ -162,7 +162,7 @@ def load_graph(lat: float, lon: float, radius_m: int, profile: str,
             length = math.hypot(bx - ax, by - ay)
             if G.has_edge(a, b) and G[a][b]["length"] * G[a][b]["mult"] <= length * mult:
                 continue
-            G.add_edge(a, b, length=length, mult=mult)
+            G.add_edge(a, b, length=length, mult=mult, hw=tags.get("highway"), surface=tags.get("surface"))
 
     if avoid_xy:
         G.remove_nodes_from([n for n, d in G.nodes(data=True) if avoided(d["x"], d["y"])])

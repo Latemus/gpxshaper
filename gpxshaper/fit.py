@@ -305,3 +305,124 @@ class ShapeFitter:
                         s = sec
             cur = Candidate(cur.cx, cur.cy, cur.theta, s, cur.coarse)
         return best
+
+
+def _line_tangents(xy: np.ndarray) -> np.ndarray:
+    t = np.gradient(xy, axis=0)
+    return t / np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-9)
+
+
+def _route_cum(G: nx.Graph, route: list) -> list:
+    cum = [0.0]
+    for u, v in zip(route, route[1:]):
+        cum.append(cum[-1] + G[u][v]["length"])
+    return cum
+
+
+def remove_short_spurs(G: nx.Graph, route: list, max_m: float) -> list:
+    """Collapse out-and-back spikes (... a, b, c, b, a ...) shorter than max_m
+    one way. Longer ones are real out-and-back legs and stay."""
+    i = 1
+    while i < len(route) - 1:
+        if route[i - 1] == route[i + 1]:
+            k = 1
+            while i - k - 1 >= 0 and i + k + 1 < len(route) and route[i - k - 1] == route[i + k + 1]:
+                k += 1
+            one_way = sum(G[u][v]["length"] for u, v in zip(route[i - k:i], route[i - k + 1:i + 1]))
+            if one_way <= max_m:
+                route = route[:i - k + 1] + route[i + k + 1:]
+                i = max(1, i - k)
+                continue
+            i += k
+        i += 1
+    return route
+
+
+class LineRouter:
+    """Route along a hand-drawn line (open or closed) on the path network.
+
+    Reuses a ShapeFitter's indexes (build it with any template). The edge cost grows quadratically with the
+    distance from the line, and edges running across it cost extra, so the
+    route hugs the sketch; anchors every `anchor_step` metres keep it moving
+    forward in the drawn direction."""
+
+    def __init__(self, fitter: "ShapeFitter"):
+        self.f = fitter
+
+    def route(self, pts: np.ndarray, closed: bool, corridor: float = 30.0, smooth: float = 1.0,
+              signal_penalty: float = 400.0, reuse_penalty: float = 0.5, anchor_step: float = 250.0,
+              max_loop_m: float = 400.0) -> list:
+        f, G = self.f, self.f.G
+        dense = _densify(pts, 10, closed=closed)
+        tree = cKDTree(dense)
+        dist, ti = tree.query(f.edge_mid)
+        pen = 1.0 + (dist / corridor) ** 2
+        if smooth:
+            cos = np.abs(np.sum(f.edge_dir * _line_tangents(dense)[ti], axis=1))
+            pen *= 1.0 + smooth * (1.0 - cos)
+        used = np.zeros(f.n_edges)
+        sig = f.is_signal
+
+        def weight(u, v, d):
+            e = d["eid"]
+            w = d["length"] * d["mult"] * pen[e] * (1.0 + reuse_penalty * used[e])
+            if signal_penalty and sig[v] and not sig[u]:
+                w += signal_penalty
+            return w
+
+        seg = np.linalg.norm(np.diff(dense, axis=0), axis=1)
+        cum = np.concatenate([[0.0], np.cumsum(seg)])
+        n = max(2, int(round(cum[-1] / anchor_step)) + 1)
+        at = np.searchsorted(cum, np.linspace(0, cum[-1], n)).clip(0, len(dense) - 1)
+        # start and finish go to the nearest path; anchors prefer junctions
+        anchors = [self._nearest(dense[0])] + [f._snap(p) for p in dense[at[1:-1]]] + \
+                  [self._nearest(dense[-1]) if not closed else None]
+        if closed:
+            anchors[-1] = anchors[0]
+        anchors = [a for i, a in enumerate(anchors) if i == 0 or a != anchors[i - 1]]
+
+        route = [anchors[0]]
+        for a, b in zip(anchors, anchors[1:]):
+            try:
+                _, path = nx.bidirectional_dijkstra(G, a, b, weight=weight)
+            except nx.NetworkXNoPath:
+                continue
+            for u, v in zip(path, path[1:]):
+                used[G[u][v]["eid"]] += 1
+            route.extend(path[1:])
+        route = remove_short_spurs(G, route, 150.0)
+        return self._remove_small_loops(route, dense, cum, corridor, max_loop_m)
+
+    def _remove_small_loops(self, route, dense, cum, corridor, max_loop_m):
+        """Cut detours that leave a node and come back to it within max_loop_m
+        (the little loops planners tend to add around waypoints) - unless the
+        sketch itself passes that spot twice (a drawn loop or turnaround)."""
+        G = self.f.G
+        tree = cKDTree(dense)
+
+        def sketch_passes_twice(n):
+            p = (G.nodes[n]["x"], G.nodes[n]["y"])
+            idx = tree.query_ball_point(p, max(2 * corridor, 40))
+            if not idx:
+                return False
+            pos = np.sort(cum[idx])
+            return pos[-1] - pos[0] > 150 and np.max(np.diff(pos)) > 100 if len(pos) > 1 else False
+
+        changed = True
+        while changed:
+            changed = False
+            rc = _route_cum(G, route)
+            seen = {}
+            for i, n in enumerate(route):
+                j = seen.get(n)
+                if (j is not None and not (j == 0 and i == len(route) - 1)
+                        and rc[i] - rc[j] <= max_loop_m and not sketch_passes_twice(n)):
+                    route = route[:j] + route[i:]
+                    changed = True
+                    break
+                seen[n] = i
+        return remove_short_spurs(G, route, 150.0)
+
+    def _nearest(self, p) -> int:
+        _, i = self.f.node_tree.query(p)
+        return self.f.node_ids[i]

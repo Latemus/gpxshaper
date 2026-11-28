@@ -85,6 +85,28 @@
   .banner{position:absolute;top:12px;left:50%;transform:translateX(-50%);background:#202124;color:#fff;
           padding:7px 14px;border-radius:18px;font-size:13px;z-index:1000;pointer-events:none}
   .banner[hidden]{display:none}
+  /* planner */
+  .opt{border:1px solid var(--line);border-left:5px solid var(--c);border-radius:10px;padding:8px 10px;margin-bottom:8px;background:#fff;cursor:pointer}
+  .opt.on{box-shadow:0 0 0 2px color-mix(in srgb, var(--c) 30%, transparent)}
+  .opt .top{display:flex;gap:6px;align-items:center}
+  .opt .top input[type=text]{flex:1;border:0;padding:2px 4px;font-weight:600;background:transparent}
+  .opt .top input[type=text]:focus{outline:1px solid var(--line)}
+  .opt .len{font-weight:700;white-space:nowrap}
+  .opt .acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;align-items:center}
+  .opt .acts label{font-size:12px;color:var(--muted);display:flex;gap:4px;align-items:center}
+  .status{font-size:12px;color:var(--muted);margin-top:4px}
+  .ok{color:#2b8a3e} .warn{color:#e8590c}
+  .split{display:flex;height:8px;border-radius:4px;overflow:hidden;background:var(--bg);margin-top:3px}
+  .split div{height:100%}
+  table.cmp{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:6px}
+  table.cmp th,table.cmp td{padding:5px 4px;border-bottom:1px solid var(--line);text-align:right;vertical-align:top}
+  table.cmp th:first-child,table.cmp td:first-child{text-align:left;color:var(--muted);font-weight:400}
+  table.cmp th{font-weight:700;border-bottom:2px solid var(--c, var(--line))}
+  table.cmp td.best{font-weight:700;color:#2b8a3e}
+  .legend{display:flex;gap:10px;flex-wrap:wrap;font-size:11.5px;color:var(--muted);margin-top:4px}
+  .legend i{display:inline-block;width:18px;height:0;border-top:3px solid;vertical-align:middle;margin-right:4px}
+  .ctrl-pt{background:#fff;border:2px solid var(--c);border-radius:50%;width:12px;height:12px;margin:-6px 0 0 -6px}
+  .ctrl-pt.first{width:16px;height:16px;margin:-8px 0 0 -8px;background:var(--c)}
   @media (max-width:720px){
     #panel{width:auto;right:0;bottom:auto;height:55%}
     #map{left:0;top:55%}
@@ -95,11 +117,13 @@
     <div class="brand">gpx<span>shaper</span></div>
     <nav class="tabs">
       <button class="tab" data-view="search" hidden>Search</button>
+      <button class="tab" data-view="plan" hidden>Plan</button>
       <button class="tab on" data-view="routes">Routes</button>
       <button class="tab" data-view="history">History<span class="count" id="histCount">0</span></button>
     </nav>
   </header>
   <section class="view" id="search" hidden></section>
+  <section class="view" id="plan" hidden></section>
   <section class="view" id="routes"></section>
   <section class="view hist" id="history" hidden></section>
 </aside>
@@ -120,17 +144,22 @@ L.control.zoom({position:'topright'}).addTo(map);
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
   {maxZoom:19, attribution:'&copy; OpenStreetMap contributors'}).addTo(map);
 const runLayer = L.layerGroup().addTo(map), routeLayer = L.layerGroup().addTo(map), searchLayer = L.layerGroup();
+const planLayer = L.layerGroup();
 
 // ---------- tabs ----------
 function setTab(name){
   tab = name;
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.view === name));
   document.querySelectorAll('.view').forEach(v => v.hidden = v.id !== name);
-  if (name === 'search') {
-    map.removeLayer(runLayer); map.removeLayer(routeLayer); searchLayer.addTo(map); drawSearch(true);
-  } else {
-    map.removeLayer(searchLayer); runLayer.addTo(map); routeLayer.addTo(map); setPicking(null);
+  [runLayer, routeLayer, searchLayer, planLayer].forEach(l => map.removeLayer(l));
+  if (name !== 'search') setPicking(null);
+  if (name !== 'plan') setDrawing(false);
+  if (name === 'search') { searchLayer.addTo(map); drawSearch(true); }
+  else if (name === 'plan') {
+    planLayer.addTo(map); drawPlan(true);
+    if (plan) history.replaceState(null, '', `#plan=${plan.id}`);
   }
+  else { runLayer.addTo(map); routeLayer.addTo(map); }
 }
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => setTab(t.dataset.view));
 
@@ -581,6 +610,413 @@ function poll(){
   }, 1000);
 }
 
+// ---------- route planner (server mode only) ----------
+const COLORS = ['#d6336c', '#1c7ed6', '#2b8a3e', '#f08c00', '#7048e8', '#0c8599', '#5c940d', '#c2255c'];
+let PLANS = [], plan = null, popt = 0, drawing = false, showShared = true, saveTimer = null;
+const planTimers = {}, planSeq = {};
+
+const newId = () => new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14) + Math.random().toString(36).slice(2, 5);
+function blankPlan(){
+  return {id: newId(), name: 'New plan', updated: new Date().toISOString(),
+          settings: {profile: 'run', min_km: null, max_km: null, signal_penalty: 400}, options: []};
+}
+
+async function initPlanner(){
+  try { PLANS = await fetchJSON('api/plans'); } catch (e) { PLANS = []; }
+  const want = new URLSearchParams(location.hash.slice(1)).get('plan');
+  const id = PLANS.find(p => p.id === want) ? want : PLANS[0] && PLANS[0].id;
+  if (id) await openPlan(id); else { plan = blankPlan(); renderPlan(); }
+}
+async function openPlan(id){
+  try { plan = await fetchJSON(`api/plans/${encodeURIComponent(id)}`); }
+  catch (e) { plan = blankPlan(); }
+  plan.settings = Object.assign({profile: 'run', min_km: null, max_km: null, signal_penalty: 400}, plan.settings || {});
+  popt = 0; setDrawing(false); renderPlan(); if (tab === 'plan') { drawPlan(true); history.replaceState(null, '', `#plan=${plan.id}`); }
+}
+function savePlan(){
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    plan.updated = new Date().toISOString();
+    const body = {...plan, options: plan.options.map(o => ({...o, busy: undefined, busyMsg: undefined, error: undefined}))};
+    try {
+      await fetchJSON(`api/plans/${plan.id}`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+      PLANS = await fetchJSON('api/plans'); renderPlanPicker();
+    } catch (e) { console.warn('save failed', e); }
+  }, 600);
+}
+
+// --- smooth curve (centripetal Catmull-Rom) through the clicked points ---
+function spline(pts, closed){
+  const n = pts.length;
+  if (n < 2) return pts.slice();
+  if (n === 2) return closed ? [pts[0], pts[1], pts[0]] : pts.slice();
+  const k = Math.cos(pts[0][0] * Math.PI / 180);
+  const P = pts.map(p => [p[1] * k, p[0]]);
+  const at = i => closed ? P[(i + n) % n] : i < 0 ? [2 * P[0][0] - P[1][0], 2 * P[0][1] - P[1][1]]
+           : i >= n ? [2 * P[n - 1][0] - P[n - 2][0], 2 * P[n - 1][1] - P[n - 2][1]] : P[i];
+  const d = (a, b) => Math.max(Math.hypot(a[0] - b[0], a[1] - b[1]) ** 0.5, 1e-7);
+  const lerp = (a, b, ta, tb, t) => [a[0] * (tb - t) / (tb - ta) + b[0] * (t - ta) / (tb - ta),
+                                     a[1] * (tb - t) / (tb - ta) + b[1] * (t - ta) / (tb - ta)];
+  const out = [];
+  for (let i = 0; i < (closed ? n : n - 1); i++) {
+    const p0 = at(i - 1), p1 = at(i), p2 = at(i + 1), p3 = at(i + 2);
+    const t0 = 0, t1 = t0 + d(p0, p1), t2 = t1 + d(p1, p2), t3 = t2 + d(p2, p3);
+    const meters = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) * 111000;
+    const steps = Math.max(4, Math.min(60, Math.ceil(meters / 20)));
+    for (let s = 0; s < steps; s++) {
+      const t = t1 + (t2 - t1) * s / steps;
+      const A1 = lerp(p0, p1, t0, t1, t), A2 = lerp(p1, p2, t1, t2, t), A3 = lerp(p2, p3, t2, t3, t);
+      const B1 = lerp(A1, A2, t0, t2, t), B2 = lerp(A2, A3, t1, t3, t);
+      const C = lerp(B1, B2, t1, t2, t);
+      out.push([C[1], C[0] / k]);
+    }
+  }
+  out.push(closed ? pts[0] : pts[n - 1]);
+  return out;
+}
+
+// --- planning requests ---
+function planParams(o){
+  const s = plan.settings;
+  return {sketch: spline(o.ctrl, o.closed), closed: o.closed, profile: s.profile,
+          min_km: s.min_km || null, max_km: s.max_km || null, signal_penalty: s.signal_penalty};
+}
+function replan(i, delay = 450){
+  const o = plan.options[i];
+  if (!o) return;
+  clearTimeout(planTimers[o.id]);
+  if (o.ctrl.length < 2) { o.result = null; renderPlan(); drawPlan(); savePlan(); return; }
+  planTimers[o.id] = setTimeout(async () => {
+    const seq = planSeq[o.id] = (planSeq[o.id] || 0) + 1;
+    o.busy = true; o.error = null; renderPlan();
+    const slow = setTimeout(() => {
+      if (o.busy) { o.busyMsg = 'Loading map data for this area – the first time can take a few minutes…'; renderPlan(); }
+    }, 4000);
+    try {
+      const r = await fetchJSON('api/plan/route', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                                   body: JSON.stringify(planParams(o))});
+      if (planSeq[o.id] !== seq) return;  // a newer edit is on its way
+      o.result = r;
+    } catch (e) { if (planSeq[o.id] === seq) o.error = e.message; }
+    finally {
+      clearTimeout(slow);
+      if (planSeq[o.id] === seq) { o.busy = false; o.busyMsg = null; renderPlan(); drawPlan(); savePlan(); }
+    }
+  }, delay);
+}
+const replanAll = () => plan.options.forEach((o, i) => replan(i, 100));
+
+// --- drawing on the map ---
+function setDrawing(on){
+  drawing = on;
+  $('map').classList.toggle('picking', on);
+  $('banner').hidden = !on;
+  $('banner').textContent = on ? 'Click to add points · drag to move · right-click a point to delete · click the dashed line to insert' : '';
+}
+map.on('click', e => {
+  if (tab !== 'plan' || !drawing || !plan.options[popt]) return;
+  plan.options[popt].ctrl.push([e.latlng.lat, e.latlng.lng]);
+  renderPlan(); drawPlan(); replan(popt);
+});
+
+function edgeKeys(o){
+  const n = o.result && o.result.nodes;
+  if (!n) return [];
+  return n.slice(1).map((v, i) => { const u = n[i]; return u < v ? u + '-' + v : v + '-' + u; });
+}
+// km of each route that some other visible route also uses, plus those stretches
+function sharedInfo(){
+  const vis = plan ? plan.options.filter(o => o.visible !== false && o.result) : [];
+  const owners = new Map();
+  vis.forEach(o => new Set(edgeKeys(o)).forEach(k => owners.set(k, (owners.get(k) || 0) + 1)));
+  const km = {}, segs = [];
+  vis.forEach(o => {
+    const keys = edgeKeys(o), R = o.result.route;
+    let tot = 0, cur = null;
+    keys.forEach((k, i) => {
+      if (owners.get(k) > 1) {
+        tot += map.distance(R[i], R[i + 1]);
+        if (!cur) { cur = [R[i]]; segs.push(cur); }
+        cur.push(R[i + 1]);
+      } else cur = null;
+    });
+    km[o.id] = tot / 1000;
+  });
+  return {km, segs};
+}
+
+function drawPlan(fit = false){
+  planLayer.clearLayers(); sketchLive = null;
+  if (!plan) return;
+  const bounds = L.latLngBounds([]);
+  if (showShared && plan.options.filter(o => o.result && o.visible !== false).length > 1)
+    sharedInfo().segs.forEach(s => L.polyline(s, {color: '#868e96', weight: 13, opacity: .35, interactive: false}).addTo(planLayer));
+  plan.options.forEach((o, i) => {
+    const on = i === popt;
+    if (o.visible === false && !on) return;
+    if (o.result) {
+      const line = L.polyline(o.result.route, {color: o.color, weight: on ? 5 : 3, opacity: on ? .9 : .55})
+        .bindTooltip(esc(o.name)).addTo(planLayer);
+      line.on('click', ev => { if (!drawing) { L.DomEvent.stopPropagation(ev); selectOpt(i); } });
+      bounds.extend(line.getBounds());
+      if (on) {
+        (o.result.repeat_segments || []).forEach(s =>
+          L.polyline(s, {color: '#111', weight: 3, dashArray: '2 7', interactive: false}).addTo(planLayer));
+        (o.result.signal_pts || []).forEach(p => L.circleMarker(p, {radius: 5, color: '#f08c00', fillColor: '#ffd43b',
+          fillOpacity: 1, weight: 2}).bindTooltip('Traffic light').addTo(planLayer));
+        if (o.result.sketch_used) L.polyline(o.result.sketch_used, {color: o.color, weight: 2, dashArray: '1 5', opacity: .9})
+          .bindTooltip(`Sketch ${o.result.scale > 1 ? 'stretched' : 'shrunk'} to fit the length limits`).addTo(planLayer);
+        L.circleMarker(o.result.route[0], {radius: 6, color: '#000', fillColor: '#fff', fillOpacity: 1})
+          .bindTooltip(o.closed ? 'Start / finish' : 'Start').addTo(planLayer);
+        if (!o.closed) L.circleMarker(o.result.route[o.result.route.length - 1],
+          {radius: 6, color: '#000', fillColor: '#000', fillOpacity: 1}).bindTooltip('Finish').addTo(planLayer);
+      }
+    }
+    if (!on) return;
+    // the sketch: dashed curve plus draggable points
+    const curve = spline(o.ctrl, o.closed);
+    if (curve.length > 1) {
+      const sk = L.polyline(curve, {color: o.color, weight: 3, dashArray: '6 6', opacity: .9}).addTo(planLayer);
+      sk.on('click', ev => {
+        L.DomEvent.stopPropagation(ev);
+        if (!drawing) return selectOpt(i);
+        // insert a point into the segment closest to the click
+        const c = ev.latlng; let best = 0, bd = Infinity;
+        const segs = o.closed ? o.ctrl.length : o.ctrl.length - 1;
+        for (let j = 0; j < segs; j++) {
+          const a = L.latLng(o.ctrl[j]), b = L.latLng(o.ctrl[(j + 1) % o.ctrl.length]);
+          const dd = c.distanceTo(a) + c.distanceTo(b) - a.distanceTo(b);
+          if (dd < bd) { bd = dd; best = j; }
+        }
+        o.ctrl.splice(best + 1, 0, [c.lat, c.lng]); renderPlan(); drawPlan(); replan(i);
+      });
+      bounds.extend(sk.getBounds());
+    }
+    o.ctrl.forEach((p, j) => {
+      const m = L.marker(p, {draggable: true, icon: L.divIcon({className: '', iconSize: null,
+        html: `<div class="ctrl-pt${j === 0 ? ' first' : ''}" style="--c:${o.color}"></div>`})})
+        .bindTooltip(j === 0 ? 'Start · drag to move · right-click to delete' : 'Drag to move · right-click to delete')
+        .addTo(planLayer);
+      m.on('drag', () => { const q = m.getLatLng(); o.ctrl[j] = [q.lat, q.lng]; drawSketchOnly(); });
+      m.on('dragend', () => { drawPlan(); replan(i); });
+      m.on('contextmenu', ev => { L.DomEvent.preventDefault(ev); o.ctrl.splice(j, 1); renderPlan(); drawPlan(); replan(i); });
+    });
+  });
+  map.invalidateSize();
+  if (fit && bounds.isValid()) map.fitBounds(bounds, {padding: [30, 30], animate: false});
+}
+let sketchLive = null;
+function drawSketchOnly(){  // cheap redraw while dragging
+  const o = plan.options[popt];
+  if (sketchLive) planLayer.removeLayer(sketchLive);
+  sketchLive = L.polyline(spline(o.ctrl, o.closed), {color: o.color, weight: 3, opacity: .9, interactive: false}).addTo(planLayer);
+}
+
+function selectOpt(i){ popt = i; renderPlan(); drawPlan(); }
+
+// --- panel ---
+const kmText = v => v == null ? '–' : `${v.toFixed(2)} km`;
+function rangeText(s){
+  if (s.min_km && s.max_km) return `${s.min_km}–${s.max_km} km`;
+  if (s.min_km) return `at least ${s.min_km} km`;
+  if (s.max_km) return `at most ${s.max_km} km`;
+  return '';
+}
+function split(parts){  // [[km, color, label]]
+  const tot = parts.reduce((a, p) => a + p[0], 0) || 1;
+  return `<div class="split" title="${esc(parts.map(p => `${p[2]} ${p[0].toFixed(1)} km`).join(' · '))}">${
+    parts.map(p => `<div style="width:${p[0] / tot * 100}%;background:${p[1]}"></div>`).join('')}</div>`;
+}
+function renderPlanPicker(){
+  const el = $('planPick'); if (!el) return;
+  const known = PLANS.some(p => p.id === plan.id);
+  el.innerHTML = (known ? '' : `<option value="${esc(plan.id)}" selected>${esc(plan.name)} (not saved yet)</option>`) +
+    PLANS.map(p => `<option value="${esc(p.id)}" ${p.id === plan.id ? 'selected' : ''}>${esc(p.name)} · ${
+      p.options.length} route${p.options.length === 1 ? '' : 's'}</option>`).join('');
+}
+
+function renderPlan(){
+  if (!plan) return;
+  const s = plan.settings, shared = sharedInfo().km;
+  const focus = document.activeElement && document.activeElement.id;
+  $('plan').innerHTML = `
+    <div class="inline" style="margin-bottom:10px">
+      <select id="planPick" style="flex:1;min-width:0;font:inherit;padding:6px;border:1px solid #cfd3d8;border-radius:8px"></select>
+      <button class="small" id="planNew" title="Start a new comparison">New plan</button>
+      <button class="small" id="planDel" title="Delete this plan">Delete</button>
+    </div>
+    <div class="field"><div class="lbl">Plan name</div><input type="text" id="planName" value="${esc(plan.name)}"></div>
+    <div class="field"><div class="lbl">Length limits <span class="val">optional, km</span></div>
+      <div class="inline">
+        <input type="number" id="minKm" min="0.2" max="300" step="0.1" placeholder="min" value="${s.min_km ?? ''}">–
+        <input type="number" id="maxKm" min="0.2" max="300" step="0.1" placeholder="max" value="${s.max_km ?? ''}">
+        <button class="small" id="halfM" title="Half marathon: 21.1–21.3 km">Half</button>
+        <button class="small" id="clearKm">Clear</button>
+      </div>
+      <div class="hint">Empty: each route follows your sketch and shows its real length. With limits, the sketch
+        is stretched or shrunk around its start until the route fits.</div></div>
+    <div class="field"><div class="lbl">Activity</div>${seg('planProfile', [['run', 'Run / walk'], ['bike', 'Bike']], s.profile)}</div>
+    <div class="field"><div class="lbl">Avoid traffic lights <output id="pspOut">${spLabel(s.signal_penalty)}</output></div>
+      <input type="range" id="planSp" min="0" max="2000" step="100" value="${s.signal_penalty}"></div>
+
+    <div class="inline" style="justify-content:space-between;margin:4px 0 8px">
+      <h2>Routes</h2>
+      <button class="ghost" id="addOpt">+ Draw a route</button>
+    </div>
+    ${plan.options.length ? '' : `<p class="empty">Press <b>Draw a route</b> and click points on the map roughly where
+      you want to go. A smooth line runs through them and the route follows it on real paths.
+      Draw several routes to compare them.</p>`}
+    ${plan.options.map((o, i) => optCard(o, i, shared)).join('')}
+    ${compareTable(shared)}
+    ${plan.options.some(o => o.result) ? `
+      <label class="toggle" style="margin-top:12px"><input type="checkbox" id="showShared" ${showShared ? 'checked' : ''}>
+        Highlight stretches shared by routes</label>
+      <div class="legend"><span><i style="border-color:#868e96;border-top-width:8px;opacity:.5"></i>shared by 2+ routes</span>
+        <span><i style="border-top-style:dotted;border-color:#111"></i>run twice in the selected route</span>
+        <span><i style="border-top-style:dashed;border-color:#888;border-top-width:2px"></i>your sketch</span>
+        ${plan.options.some(o => o.result && o.result.sketch_used) ? '<span><i style="border-top-style:dotted;border-color:#888;border-top-width:2px"></i>sketch stretched/shrunk to fit</span>' : ''}</div>` : ''}`;
+
+  renderPlanPicker();
+  $('planPick').onchange = e => { history.replaceState(null, '', `#plan=${e.target.value}`); openPlan(e.target.value); };
+  $('planNew').onclick = () => { plan = blankPlan(); popt = 0; setDrawing(false); renderPlan(); drawPlan(); };
+  $('planDel').onclick = async () => {
+    if (!confirm(`Delete plan "${plan.name}" and its routes? This cannot be undone.`)) return;
+    try { await fetchJSON(`api/plans/${plan.id}`, {method: 'DELETE'}); } catch (e) {}
+    PLANS = await fetchJSON('api/plans');
+    if (PLANS.length) openPlan(PLANS[0].id); else { plan = blankPlan(); renderPlan(); drawPlan(); }
+  };
+  $('planName').oninput = e => { plan.name = e.target.value; savePlan(); };
+  const lim = () => { s.min_km = +$('minKm').value || null; s.max_km = +$('maxKm').value || null; replanAll(); };
+  $('minKm').onchange = lim; $('maxKm').onchange = lim;
+  $('halfM').onclick = () => { $('minKm').value = 21.1; $('maxKm').value = 21.3; lim(); };
+  $('clearKm').onclick = () => { $('minKm').value = ''; $('maxKm').value = ''; lim(); };
+  segHandler('planProfile', v => { s.profile = v; replanAll(); });
+  $('planSp').oninput = e => { s.signal_penalty = +e.target.value; $('pspOut').textContent = spLabel(s.signal_penalty); };
+  $('planSp').onchange = replanAll;
+  $('addOpt').onclick = () => {
+    const used = plan.options.map(o => o.color);
+    plan.options.push({id: newId(), name: `Route ${String.fromCharCode(65 + plan.options.length % 26)}`,
+                       color: COLORS.find(c => !used.includes(c)) || COLORS[plan.options.length % COLORS.length],
+                       ctrl: [], closed: true, visible: true, result: null});
+    popt = plan.options.length - 1; setDrawing(true); renderPlan(); drawPlan();
+  };
+  if ($('showShared')) $('showShared').onchange = e => { showShared = e.target.checked; drawPlan(); };
+  document.querySelectorAll('#plan .opt').forEach(el => {
+    const i = +el.dataset.i, o = plan.options[i];
+    el.onclick = e => { if (!e.target.closest('input,button,a,label')) selectOpt(i); };
+    el.querySelector('.oname').oninput = e => { o.name = e.target.value; savePlan(); };
+    el.querySelector('.oname').onchange = () => { renderPlan(); drawPlan(); };
+    el.querySelector('.oclosed').onchange = e => { o.closed = e.target.checked; drawPlan(); replan(i); };
+    el.querySelector('.ovis').onchange = e => { o.visible = e.target.checked; renderPlan(); drawPlan(); savePlan(); };
+    el.querySelector('.odraw').onclick = () => {
+      const on = !(drawing && popt === i); popt = i; setDrawing(on); renderPlan(); drawPlan();
+    };
+    el.querySelector('.oundo').onclick = () => { o.ctrl.pop(); renderPlan(); drawPlan(); replan(i); };
+    el.querySelector('.odel').onclick = () => {
+      if (!confirm(`Remove ${o.name}?`)) return;
+      plan.options.splice(i, 1); popt = Math.max(0, Math.min(popt, plan.options.length - 1));
+      if (!plan.options.length) setDrawing(false);
+      renderPlan(); drawPlan(); savePlan();
+    };
+    const g = el.querySelector('.ogpx'); if (g) g.onclick = () => downloadGpx(o);
+    const f = el.querySelector('.ofit');
+    if (f) f.onclick = () => map.fitBounds(L.polyline(o.result.route).getBounds(), {padding: [30, 30]});
+  });
+  if (focus && $(focus) && focus !== 'planPick') {
+    const el = $(focus); el.focus();
+    if (el.type === 'text') el.setSelectionRange(el.value.length, el.value.length);
+  }
+}
+
+function optCard(o, i, shared){
+  const r = o.result, s = plan.settings;
+  let status = '';
+  if (o.busy) status = `<div class="status">${esc(o.busyMsg || 'Planning…')}</div>`;
+  else if (o.error) status = `<div class="status err">${esc(o.error)}</div>`;
+  else if (o.ctrl.length < 2) status = `<div class="status">Click the map to add at least two points.</div>`;
+  else if (r) {
+    const lim = rangeText(s);
+    const fit = lim ? (r.in_range ? `<span class="ok">✓ within ${esc(lim)}</span>`
+                                  : `<span class="warn">⚠ could not reach ${esc(lim)}</span>`) : '';
+    const scaled = Math.abs(r.scale - 1) > 0.001
+      ? `${fit ? ' · ' : ''}sketch ${r.scale > 1 ? 'stretched' : 'shrunk'} ${Math.round(Math.abs(r.scale - 1) * 100)}%` : '';
+    status = fit || scaled ? `<div class="status">${fit}${scaled}</div>` : '';
+  }
+  const many = plan.options.filter(x => x.result && x.visible !== false).length > 1 && o.visible !== false;
+  return `
+    <div class="opt${i === popt ? ' on' : ''}" data-i="${i}" style="--c:${o.color}">
+      <div class="top">
+        <input type="text" class="oname" id="oname${i}" value="${esc(o.name)}" aria-label="Route name">
+        <span class="len">${r ? kmText(r.length_km) : ''}</span>
+      </div>
+      ${status}
+      ${r ? `<div class="m">
+        <span>Elevation gain</span><span>${r.gain_m != null ? Math.round(r.gain_m) + ' m' : '–'}</span>
+        <span>Run twice</span><span>${kmText(r.reused_km)} (${Math.round(r.reused_frac * 100)}%)</span>
+        ${many ? `<span>Shared with others</span><span>${kmText(shared[o.id] || 0)}</span>` : ''}
+        <span>Traffic lights</span><span>${r.signals}</span>
+        <span>Off the sketch</span><span>${Math.round(r.deviation_m)} m on average</span>
+        <span>Surface</span><span>${split([[r.surface_km.paved, '#495057', 'paved'], [r.surface_km.unpaved, '#c08a3e', 'unpaved'],
+                                          [r.surface_km.unknown, '#dee2e6', 'unknown']])}</span>
+        <span>Way type</span><span>${split([[r.kind_km.path, '#2b8a3e', 'paths'], [r.kind_km.street, '#74c0fc', 'quiet streets'],
+                                           [r.kind_km.road, '#e03131', 'roads with traffic']])}</span>
+      </div>
+      ${i === popt ? elevChart({elevation: r.elevation, laps: 1}) : ''}` : ''}
+      <div class="acts">
+        <button class="small odraw">${drawing && i === popt ? 'Done drawing' : 'Edit sketch'}</button>
+        <button class="small oundo" ${o.ctrl.length ? '' : 'disabled'}>Undo point</button>
+        <label><input type="checkbox" class="oclosed" ${o.closed ? 'checked' : ''}> Loop</label>
+        <label><input type="checkbox" class="ovis" ${o.visible !== false ? 'checked' : ''}> Show</label>
+        ${r ? '<button class="small ofit">Zoom</button><button class="small ogpx">GPX</button>' : ''}
+        <button class="x odel" title="Remove route">×</button>
+      </div>
+    </div>`;
+}
+
+function compareTable(shared){
+  const os = plan.options.filter(o => o.result && o.visible !== false);
+  if (os.length < 2) return '';
+  const s = plan.settings;
+  const mid = s.min_km && s.max_km ? (s.min_km + s.max_km) / 2 : s.min_km || s.max_km;
+  const rows = [  // label, value, format, "lower is better" key (null = no winner)
+    ['Length', o => o.result.length_km, v => v.toFixed(2) + ' km', mid ? v => Math.abs(v - mid) : null],
+    ['Elevation gain', o => o.result.gain_m, v => Math.round(v) + ' m', v => v],
+    ['Run twice', o => o.result.reused_km, v => v.toFixed(2) + ' km', v => v],
+    ['Shared with others', o => shared[o.id] || 0, v => v.toFixed(2) + ' km', null],
+    ['Traffic lights', o => o.result.signals, v => v, v => v],
+    ['Paved', o => o.result.surface_km.paved / o.result.length_km * 100, v => Math.round(v) + '%', null],
+    ['On paths', o => o.result.kind_km.path / o.result.length_km * 100, v => Math.round(v) + '%', v => -v],
+    ['On roads with traffic', o => o.result.kind_km.road, v => v.toFixed(2) + ' km', v => v],
+    ['Off the sketch', o => o.result.deviation_m, v => Math.round(v) + ' m', v => v],
+  ];
+  return `<h2 style="margin-top:14px">Comparison</h2>
+    <table class="cmp"><thead><tr><th></th>${os.map(o => `<th style="--c:${o.color}">${esc(o.name)}</th>`).join('')}</tr></thead>
+    <tbody>${rows.map(([label, get, fmt, rank]) => {
+      const vals = os.map(o => get(o));
+      let best = -1;
+      if (rank && vals.every(v => v != null)) {
+        const r = vals.map(rank), m = Math.min(...r);
+        if (r.filter(x => x === m).length < r.length) best = r.indexOf(m);
+      }
+      return `<tr><td>${label}</td>${vals.map((v, j) =>
+        `<td class="${j === best ? 'best' : ''}">${v == null ? '–' : esc(fmt(v))}</td>`).join('')}</tr>`;
+    }).join('')}</tbody></table>
+    <div class="hint">Green = best in that row (length: closest to the middle of your limits).</div>`;
+}
+
+function downloadGpx(o){
+  const r = o.result, name = `${plan.name} - ${o.name}`;
+  const pts = r.route.map((p, i) => `      <trkpt lat="${p[0].toFixed(7)}" lon="${p[1].toFixed(7)}">${
+    r.ele ? `<ele>${r.ele[i]}</ele>` : ''}</trkpt>`).join('\n');
+  const xml = '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<gpx version="1.1" creator="gpxshaper" xmlns="http://www.topografix.com/GPX/1/1">\n' +
+    `  <trk>\n    <name>${esc(name)}</name>\n    <trkseg>\n${pts}\n    </trkseg>\n  </trk>\n</gpx>\n`;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([xml], {type: 'application/gpx+xml'}));
+  a.download = name.replace(/[^\w\- ]+/g, '_') + '.gpx';
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
 // ---------- start ----------
 (async function init(){
   try {
@@ -590,7 +1026,8 @@ function poll(){
   } catch (e) { SERVER = false; }
 
   document.querySelector('.tab[data-view=search]').hidden = !SERVER;
-  if (SERVER) renderSearch();
+  document.querySelector('.tab[data-view=plan]').hidden = !SERVER;
+  if (SERVER) { renderSearch(); await initPlanner(); }
   renderHistory();
 
   const hash = new URLSearchParams(location.hash.slice(1));
@@ -601,7 +1038,8 @@ function poll(){
     $('routes').innerHTML = SERVER ? '<p class="empty">No routes yet — set up a search in the Search tab.</p>'
       : '<p class="empty">No runs yet. Generate one with <code>python -m gpxshaper</code>, or start the interactive page with <code>python -m gpxshaper serve</code>.</p>';
   }
-  if (SERVER && (!RUNS.length || (job && job.state === 'running') || !hash.get('run'))) setTab('search');
+  if (SERVER && hash.get('plan')) setTab('plan');
+  else if (SERVER && (!RUNS.length || (job && job.state === 'running') || !hash.get('run'))) setTab('search');
   if (job && job.state === 'running') poll();
 })();
 </script></body></html>

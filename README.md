@@ -27,6 +27,38 @@ Opens http://localhost:8765/ (local only). The left panel has three tabs:
   settings and the equivalent command line. *Adjust settings & search again*
   copies the settings back into the Search tab.
 - **History** – every earlier run, newest first.
+- **Plan** – a regular route planner for comparing routes you have in mind
+  (see below).
+
+### Route planner (Plan tab)
+
+Press **Draw a route** and click points on the map; a smooth curve runs
+through them and the route follows it on real paths. Drag points to reshape,
+click the dashed curve to insert a point, right-click a point to delete it.
+Untick **Loop** for a point-to-point route. The route is re-planned a moment
+after every change.
+
+- **Length limits (optional)** – leave them empty and each route follows your
+  sketch and shows its real length. With a min and/or max (e.g. **Half** =
+  21.1–21.3 km) the sketch is stretched or shrunk around its start point
+  (by at most 1.6×) until the route fits; the stretched sketch is shown dotted.
+- **No stray loops** – the route stays in a corridor around the sketch, and
+  small loops and dead-end spikes that the sketch doesn't ask for are cut out,
+  so the length is the length you'll actually run.
+- **Overlap** – stretches the selected route runs twice are marked with a
+  dotted black line ("Run twice"), and stretches that two or more routes share
+  are highlighted grey ("Shared with others").
+- **Comparison** – with two or more routes, a table compares length, elevation
+  gain, run-twice and shared distance, traffic lights, paved share, share on
+  paths, distance on roads with traffic and how closely each follows its
+  sketch; the best value in each row is green. Surface comes from OSM
+  `surface` tags, and where those are missing it is guessed from the way type.
+- Each route has a **GPX** download (with elevation). Plans are saved
+  automatically in `out/plans/` and can be reopened from the drop-down.
+
+The first route in a new area downloads its map data, which can take a few
+minutes when the OpenStreetMap servers are busy; after that, re-planning takes
+about a second.
 
 Map data stays in memory while the server runs, so repeat searches in the same
 area take seconds. Options: `--port`, `--out`, `--no-browser`.
@@ -123,5 +155,5 @@ two sources. If both lookups fail, routes are still saved without elevation.
 5. **Ranking** – shape error (relative to width) + length error + reuse +
    sharp turns + traffic lights.
 
-Code: `pipeline.py` (the search), `server.py` (local web server + job API),
-`viewer.html` (the page), `fit.py`, `osm.py`, `shapes.py`, `export.py`, `geocode.py`.
+Code: `pipeline.py` (the search), `planner.py` (the route planner), `server.py` (local web server + API),
+`viewer.html` (the page), `fit.py`, `osm.py`, `elevation.py`, `shapes.py`, `export.py`, `geocode.py`.
