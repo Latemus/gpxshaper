@@ -98,6 +98,10 @@
   .ok{color:#2b8a3e} .warn{color:#e8590c}
   .split{display:flex;height:8px;border-radius:4px;overflow:hidden;background:var(--bg);margin-top:3px}
   .split div{height:100%}
+  .split-txt{font-size:.8em;color:var(--muted);display:flex;flex-wrap:wrap;gap:0 8px;margin-top:2px}
+  .split-txt i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:3px;vertical-align:baseline}
+  .lbl .info{display:inline-block;width:15px;height:15px;line-height:15px;text-align:center;border-radius:50%;
+             background:var(--bg);color:var(--muted);font-size:11px;font-weight:700;cursor:help;margin-left:4px}
   table.cmp{width:100%;border-collapse:collapse;font-size:12.5px;margin-top:6px}
   table.cmp th,table.cmp td{padding:5px 4px;border-bottom:1px solid var(--line);text-align:right;vertical-align:top}
   table.cmp th:first-child,table.cmp td:first-child{text-align:left;color:var(--muted);font-weight:400}
@@ -432,7 +436,7 @@ function renderSearch(){
       <div id="avoidErr"></div>
     </div>
     <div class="field">
-      <div class="lbl">Avoid traffic lights <output id="spOut"></output></div>
+      <div class="lbl"><span>Avoid traffic lights<span class="info" title="Extra cost, in metres, added for each traffic light when choosing between paths. With 400 m the route takes a detour of up to about 400 m to skip one light; higher values avoid lights harder at the cost of longer detours or straying from your sketch. Off = traffic lights are ignored." aria-label="Extra cost, in metres, added for each traffic light when choosing between paths. With 400 m the route takes a detour of up to about 400 m to skip one light; higher values avoid lights harder at the cost of longer detours or straying from your sketch. Off = traffic lights are ignored.">?</span></span> <output id="spOut"></output></div>
       <input type="range" id="signal_penalty" min="0" max="2000" step="100" value="${form.signal_penalty}">
     </div>
     <details>
@@ -828,7 +832,9 @@ function rangeText(s){
 function split(parts){  // [[km, color, label]]
   const tot = parts.reduce((a, p) => a + p[0], 0) || 1;
   return `<div class="split" title="${esc(parts.map(p => `${p[2]} ${p[0].toFixed(1)} km`).join(' · '))}">${
-    parts.map(p => `<div style="width:${p[0] / tot * 100}%;background:${p[1]}"></div>`).join('')}</div>`;
+    parts.map(p => `<div style="width:${p[0] / tot * 100}%;background:${p[1]}"></div>`).join('')}</div>
+    <div class="split-txt">${parts.filter(p => p[0] >= 0.05).map(p =>
+      `<span><i style="background:${p[1]}"></i>${esc(p[2])} ${p[0].toFixed(1)} km</span>`).join('')}</div>`;
 }
 function renderPlanPicker(){
   const el = $('planPick'); if (!el) return;
@@ -859,7 +865,7 @@ function renderPlan(){
       <div class="hint">Empty: each route follows your sketch and shows its real length. With limits, the sketch
         is stretched or shrunk around its start until the route fits.</div></div>
     <div class="field"><div class="lbl">Activity</div>${seg('planProfile', [['run', 'Run / walk'], ['bike', 'Bike']], s.profile)}</div>
-    <div class="field"><div class="lbl">Avoid traffic lights <output id="pspOut">${spLabel(s.signal_penalty)}</output></div>
+    <div class="field"><div class="lbl"><span>Avoid traffic lights<span class="info" title="Extra cost, in metres, added for each traffic light when choosing between paths. With 400 m the route takes a detour of up to about 400 m to skip one light; higher values avoid lights harder at the cost of longer detours or straying from your sketch. Off = traffic lights are ignored." aria-label="Extra cost, in metres, added for each traffic light when choosing between paths. With 400 m the route takes a detour of up to about 400 m to skip one light; higher values avoid lights harder at the cost of longer detours or straying from your sketch. Off = traffic lights are ignored.">?</span></span> <output id="pspOut">${spLabel(s.signal_penalty)}</output></div>
       <input type="range" id="planSp" min="0" max="2000" step="100" value="${s.signal_penalty}"></div>
 
     <div class="inline" style="justify-content:space-between;margin:4px 0 8px">
