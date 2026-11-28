@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Downloaded OSM / geocoding data
+cache/
+
+# Generated routes (GPX + map pages)
+out/
+
+# Local Claude settings
+.claude/settings.local.json
