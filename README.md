@@ -16,9 +16,12 @@ python -m venv .venv
 .venv\Scripts\python -m gpxshaper --lat 61.4978 --lon 23.7610 --distance 21.1 --shape heart --anchors 24
 ```
 
-Outputs `out/index.html` (map with the top candidates, ideal shape dashed) and
-one GPX per candidate. The page loads Leaflet from a CDN, so open it through a
-local server: `.venv\Scripts\python -m http.server 8765 --directory out`.
+Each run is stored in `out/runs/<timestamp>/` (GPX per candidate + `run.json`
+with the settings and results). `out/index.html` is a map viewer for all runs:
+the left panel shows the selected run's routes and settings (with the exact
+command to reproduce it), and the **History** tab lists every earlier run.
+Open it directly, or via a local server:
+`.venv\Scripts\python -m http.server 8765 --directory out`.
 
 ### Location and centre limit
 

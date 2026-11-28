@@ -1,11 +1,13 @@
 """CLI: python -m gpxshaper --lat 61.4978 --lon 23.7610 --distance 21.1 --shape heart"""
 import argparse
+import datetime as dt
+import sys
 import time
 from pathlib import Path
 
 import numpy as np
 
-from .export import route_latlon, template_latlon, write_gpx, write_html
+from .export import route_latlon, template_latlon, write_run
 from .fit import ShapeFitter
 from .geocode import geocode
 from .osm import load_graph
@@ -114,14 +116,17 @@ def main():
     print("[4/4] Writing output")
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    for old in out.glob("*.gpx"):
+    for old in out.glob("*.gpx"):  # loose files from older versions
         old.unlink()
+    now = dt.datetime.now()
+    run_id = now.strftime("%Y%m%d-%H%M%S")
+    gpx_files = {}
     items = []
     for i, (laps, r) in enumerate(chosen, 1):
         lap = route_latlon(G, r)
         full = lap + lap[1:] * (laps - 1)
         gpx_name = f"{args.shape}_{args.distance:g}km_{laps}lap_{i}.gpx"
-        write_gpx(out / gpx_name, f"{args.shape.title()} {args.distance:g} km ({laps} laps) #{i}", full)
+        gpx_files[gpx_name] = full
         items.append({
             "route": lap, "template": template_latlon(proj, r), "gpx": gpx_name, "laps": laps,
             "lap_km": r.length / 1000, "length_km": r.length * laps / 1000, "shape_err": r.shape_err,
@@ -131,13 +136,25 @@ def main():
             "signal_pts": [[G.nodes[b]["lat"], G.nodes[b]["lon"]] for a, b in zip(r.nodes, r.nodes[1:])
                            if G.nodes[b]["signal"] and not G.nodes[a]["signal"]],
         })
-    html = out / "index.html"
-    origin = {"latlon": [args.lat, args.lon], "radius_m": args.max_center_km * 1000, "name": place_name,
-              "avoid": avoid}
-    write_html(html, f"{args.shape.title()} · {args.distance:g} km · {args.profile}",
-               f"Shape centre within {args.max_center_km:g} km of {place_name} · "
-               f"laps tried: {', '.join(map(str, laps_options))} · top {len(items)} of {n_routed} routed",
-               items, origin)
+    settings = {
+        "location": place_name, "lat": args.lat, "lon": args.lon,
+        "distance_km": args.distance, "shape": args.shape, "profile": args.profile,
+        "laps": laps_options, "max_center_km": args.max_center_km,
+        "avoid": [{"name": a["name"], "latlon": a["latlon"], "radius_km": a["radius_m"] / 1000} for a in avoid],
+        "signal_penalty": args.signal_penalty, "smooth": args.smooth, "corridor": args.corridor,
+        "rotations": args.rotations, "candidates": args.candidates, "top": args.top, "anchors": args.anchors,
+    }
+    run = {
+        "id": run_id, "created": now.isoformat(timespec="seconds"),
+        "title": f"{args.shape.title()} · {args.distance:g} km · {args.profile}",
+        "command": "python -m gpxshaper " + " ".join(
+            f'"{a}"' if " " in a else a for a in sys.argv[1:]),
+        "settings": settings, "duration_s": round(time.time() - t0), "n_routed": n_routed,
+        "origin": {"latlon": [args.lat, args.lon], "radius_m": args.max_center_km * 1000,
+                   "name": place_name, "avoid": avoid},
+        "results": items,
+    }
+    html = write_run(out, run, gpx_files)
     print(f"Done in {time.time() - t0:.0f} s -> {html.resolve()}")
 
 

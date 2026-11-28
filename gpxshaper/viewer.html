@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>gpxshaper</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  :root{--accent:#d6336c;--accent-soft:#d6336c1a;--ink:#202124;--muted:#5f6368;--line:#e3e5e8;--bg:#f6f7f9}
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink)}
+  #panel{position:absolute;top:0;left:0;bottom:0;width:400px;display:flex;flex-direction:column;
+         background:#fff;box-shadow:2px 0 10px #0002;z-index:1000}
+  #map{position:absolute;top:0;right:0;bottom:0;left:400px}
+  header{padding:14px 16px 0;border-bottom:1px solid var(--line)}
+  .brand{font-weight:700;font-size:18px;letter-spacing:-.2px}
+  .brand span{color:var(--accent)}
+  .tabs{display:flex;gap:4px;margin-top:10px}
+  .tab{border:0;background:none;padding:9px 12px;font:inherit;font-weight:600;color:var(--muted);
+       border-bottom:3px solid transparent;cursor:pointer}
+  .tab.on{color:var(--accent);border-bottom-color:var(--accent)}
+  .count{background:var(--bg);border-radius:9px;padding:0 6px;font-size:12px;margin-left:4px}
+  .view{flex:1;overflow:auto;padding:14px 16px}
+  .view[hidden]{display:none}
+  h2{font-size:17px;margin:0} .sub{color:var(--muted);font-size:13px;margin:2px 0 10px}
+  details{background:var(--bg);border-radius:8px;padding:8px 10px;margin-bottom:10px}
+  summary{cursor:pointer;font-weight:600}
+  .kv{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin-top:8px;font-size:13px}
+  .kv span:nth-child(odd){color:var(--muted)}
+  .cmd{display:flex;gap:6px;margin-top:8px}
+  .cmd code{flex:1;font-size:11.5px;background:#fff;border:1px solid var(--line);border-radius:6px;
+            padding:5px 7px;overflow-x:auto;white-space:nowrap}
+  button.small{border:1px solid var(--line);background:#fff;border-radius:6px;font:inherit;font-size:12px;cursor:pointer}
+  label.toggle{display:flex;gap:6px;align-items:center;margin:4px 0 12px;color:var(--muted)}
+  .card{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;cursor:pointer;background:#fff}
+  .card:hover{border-color:#c5c9ce}
+  .card.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+  .card .top{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+  .card b{font-size:15px}
+  .pill{background:var(--accent-soft);color:#a61e4d;border-radius:10px;padding:0 8px;font-size:12px;white-space:nowrap}
+  .m{display:grid;grid-template-columns:auto 1fr;gap:1px 12px;color:#444;margin-top:6px;font-size:13px}
+  a{color:var(--accent)}
+  .hist .when{font-size:12px;color:var(--muted)}
+  .chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+  .chip{background:var(--bg);border-radius:10px;padding:1px 8px;font-size:12px;color:#444}
+  .best{margin-top:6px;font-size:13px}
+  .empty{color:var(--muted);padding:20px 0}
+  @media (max-width:720px){
+    #panel{width:auto;right:0;bottom:auto;height:50%}
+    #map{left:0;top:50%}
+  }
+</style></head><body>
+<aside id="panel">
+  <header>
+    <div class="brand">gpx<span>shaper</span></div>
+    <nav class="tabs">
+      <button class="tab on" data-view="routes">Routes</button>
+      <button class="tab" data-view="history">History<span class="count" id="histCount">0</span></button>
+    </nav>
+  </header>
+  <section class="view" id="routes"></section>
+  <section class="view hist" id="history" hidden></section>
+</aside>
+<div id="map"></div>
+<script src="runs/index.js"></script>
+<script>
+const RUNS = window.GPXSHAPER_RUNS || [];
+const cache = {};
+let run = null, sel = 0, showTpl = true;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtDate = iso => new Date(iso).toLocaleString(undefined, {dateStyle:'medium', timeStyle:'short'});
+
+const map = L.map('map', {zoomControl:false}).setView([61.4978, 23.761], 12);
+L.control.zoom({position:'topright'}).addTo(map);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+  {maxZoom:19, attribution:'&copy; OpenStreetMap contributors'}).addTo(map);
+const runLayer = L.layerGroup().addTo(map), routeLayer = L.layerGroup().addTo(map);
+
+// ---------- tabs ----------
+function setTab(name){
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.view === name));
+  document.querySelectorAll('.view').forEach(v => v.hidden = v.id !== name);
+}
+document.querySelectorAll('.tab').forEach(t => t.onclick = () => setTab(t.dataset.view));
+
+// ---------- loading ----------
+function loadRun(id){
+  if (cache[id]) return Promise.resolve(cache[id]);
+  return new Promise((ok, fail) => {
+    const s = document.createElement('script');
+    s.src = `runs/${encodeURIComponent(id)}/run.js`;
+    s.onload = () => { cache[id] = window.GPXSHAPER_RUN; ok(cache[id]); s.remove(); };
+    s.onerror = () => fail(new Error('Could not load run ' + id));
+    document.head.appendChild(s);
+  });
+}
+
+async function openRun(id, cand = 0){
+  try { run = await loadRun(id); } catch (e) { $('routes').innerHTML = `<p class="empty">${esc(e.message)}</p>`; return; }
+  drawRun(); renderRoutes(); renderHistory(); show(Math.min(cand, run.results.length - 1));
+}
+
+// ---------- map ----------
+function drawRun(){
+  runLayer.clearLayers();
+  const O = run.origin;
+  L.circle(O.latlon, {radius:O.radius_m, color:'#1c7ed6', weight:1.5, fillOpacity:.04, dashArray:'4 4'})
+    .bindTooltip('Allowed area for shape centre').addTo(runLayer);
+  L.marker(O.latlon).bindTooltip(esc(O.name)).addTo(runLayer);
+  (O.avoid || []).forEach(a => L.circle(a.latlon, {radius:a.radius_m, color:'#e03131', weight:1.5,
+    fillColor:'#e03131', fillOpacity:.08}).bindTooltip('Avoided: ' + esc(a.name)).addTo(runLayer));
+}
+
+function show(i){
+  sel = i;
+  const c = run.results[i];
+  routeLayer.clearLayers();
+  if (showTpl) L.polyline(c.template, {color:'#555', weight:2, dashArray:'6 6'}).addTo(routeLayer);
+  const line = L.polyline(c.route, {color:'#d6336c', weight:4, opacity:.85}).addTo(routeLayer);
+  L.circleMarker(c.route[0], {radius:6, color:'#000'}).bindTooltip('Start / finish').addTo(routeLayer);
+  L.circleMarker(c.center, {radius:4, color:'#1c7ed6', fillOpacity:1}).bindTooltip('Shape centre').addTo(routeLayer);
+  (c.signal_pts || []).forEach(p => L.circleMarker(p, {radius:5, color:'#f08c00', fillColor:'#ffd43b',
+    fillOpacity:1, weight:2}).bindTooltip('Traffic light').addTo(routeLayer));
+  map.invalidateSize();
+  map.fitBounds(line.getBounds(), {padding:[30,30], animate:false});
+  document.querySelectorAll('#routes .card').forEach((e, j) => e.classList.toggle('on', j === i));
+  history.replaceState(null, '', `#run=${run.id}&c=${i}`);
+}
+
+// ---------- panels ----------
+function settingsRows(s){
+  const rows = [
+    ['Location', s.location],
+    ['Distance', `${s.distance_km} km`],
+    ['Shape', s.shape], ['Profile', s.profile],
+    ['Laps tried', (s.laps || []).join(', ')],
+    ['Centre within', `${s.max_center_km} km`],
+    ['Avoided', (s.avoid || []).length ? s.avoid.map(a => `${a.name} (${a.radius_km} km)`).join('; ') : 'none'],
+    ['Traffic-light cost', s.signal_penalty ? `${s.signal_penalty} m` : 'ignored'],
+    ['Smoothing', s.smooth], ['Corridor', `${s.corridor} m`],
+    ['Rotations', `${s.rotations}°`], ['Anchors', s.anchors],
+    ['Candidates', `${s.candidates} per lap count`],
+  ];
+  return rows.map(([k, v]) => `<span>${esc(k)}</span><span>${esc(v)}</span>`).join('');
+}
+
+function renderRoutes(){
+  const s = run.settings;
+  $('routes').innerHTML = `
+    <h2>${esc(run.title)}</h2>
+    <div class="sub">${esc(fmtDate(run.created))} · ${esc(s.location)}</div>
+    <details>
+      <summary>Settings</summary>
+      <div class="kv">${settingsRows(s)}</div>
+      <div class="cmd"><code id="cmd">${esc(run.command)}</code>
+        <button class="small" id="copy" title="Copy command">Copy</button></div>
+      <div class="sub" style="margin:6px 0 0">${run.n_routed} routes tried in ${run.duration_s} s</div>
+    </details>
+    <label class="toggle"><input type="checkbox" id="tpl" ${showTpl ? 'checked' : ''}> Show ideal shape</label>
+    ${run.results.map((c, i) => `
+      <div class="card" data-i="${i}">
+        <div class="top"><b>#${i + 1} &nbsp;${c.length_km.toFixed(2)} km</b>
+          <span class="pill">${c.laps > 1 ? `${c.laps} × ${c.lap_km.toFixed(2)} km` : '1 lap'}</span></div>
+        <div class="m">
+          <span>Shape error</span><span>${c.shape_err.toFixed(0)} m (${(c.shape_err_rel * 100).toFixed(1)}% of width)</span>
+          <span>Reused path</span><span>${(c.repeat * 100).toFixed(0)}%</span>
+          <span>Traffic lights</span><span>${c.signals ?? '–'}${c.laps > 1 && c.signals != null ? ` (${c.signals / c.laps} per lap)` : ''}</span>
+          <span>Sharp turns</span><span>${c.turns_per_km != null ? c.turns_per_km.toFixed(1) + ' per km' : '–'}</span>
+          <span>Width</span><span>${(c.width / 1000).toFixed(1)} km</span>
+          <span>Centre offset</span><span>${(c.center_dist / 1000).toFixed(1)} km</span>
+          <span>GPX</span><span><a href="runs/${esc(run.id)}/${esc(c.gpx)}" download>download</a></span>
+        </div>
+      </div>`).join('')}`;
+  $('tpl').onchange = e => { showTpl = e.target.checked; show(sel); };
+  $('copy').onclick = () => navigator.clipboard.writeText(run.command).then(() => $('copy').textContent = 'Copied');
+  document.querySelectorAll('#routes .card').forEach(el => el.onclick = e => {
+    if (e.target.closest('a')) return;
+    show(+el.dataset.i);
+  });
+}
+
+function renderHistory(){
+  $('histCount').textContent = RUNS.length;
+  if (!RUNS.length) { $('history').innerHTML = '<p class="empty">No runs yet.</p>'; return; }
+  $('history').innerHTML = RUNS.map(r => {
+    const s = r.settings, b = r.best;
+    const chips = [
+      `laps ${(s.laps || []).join(',')}`,
+      `centre ≤ ${s.max_center_km} km`,
+      ...(s.avoid || []).map(a => `avoid ${a.name} ${a.radius_km} km`),
+      s.signal_penalty ? `lights ${s.signal_penalty} m` : 'lights ignored',
+      `smooth ${s.smooth}`, `corridor ${s.corridor} m`,
+    ];
+    return `
+      <div class="card${run && r.id === run.id ? ' on' : ''}" data-id="${esc(r.id)}">
+        <div class="when">${esc(fmtDate(r.created))}</div>
+        <b>${esc(r.title)}</b>
+        <div class="sub" style="margin:0">${esc(s.location)}</div>
+        <div class="chips">${chips.map(c => `<span class="chip">${esc(c)}</span>`).join('')}</div>
+        ${b ? `<div class="best">Best: <b>${b.length_km.toFixed(2)} km</b>
+          ${b.laps > 1 ? `(${b.laps} × ${b.lap_km.toFixed(2)} km)` : '(1 lap)'} ·
+          shape error ${(b.shape_err_rel * 100).toFixed(1)}% · ${b.signals} lights</div>` : ''}
+      </div>`;
+  }).join('');
+  document.querySelectorAll('#history .card').forEach(el => el.onclick = () => {
+    openRun(el.dataset.id).then(() => setTab('routes'));
+  });
+}
+
+// ---------- start ----------
+const hash = new URLSearchParams(location.hash.slice(1));
+renderHistory();
+if (!RUNS.length) {
+  $('routes').innerHTML = '<p class="empty">No runs yet. Generate one with <code>python -m gpxshaper</code>.</p>';
+} else {
+  const want = RUNS.find(r => r.id === hash.get('run')) ? hash.get('run') : RUNS[0].id;
+  openRun(want, +(hash.get('c') || 0));
+}
+</script></body></html>
