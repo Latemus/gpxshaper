@@ -12,5 +12,5 @@ out/
 # Local Claude settings
 .claude/settings.local.json
 
-# National Land Survey of Finland API key (personal)
-.mml-api-key
+# Environmental variables
+.env
