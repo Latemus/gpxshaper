@@ -94,23 +94,31 @@ class Planner:
         reach = float(np.linalg.norm(dxy, axis=1).max())
         if reach > 40_000:
             raise ValueError("sketch is too large (over 40 km from its centre)")
-        # always load some headroom, so adding a length limit later (which may
-        # stretch the sketch) rarely needs another map download
-        area = self._area(lat_c, lon_c, 1.4 * reach + 2000, p["profile"])
+        # use a loaded map area if it covers the sketch; otherwise download one
+        # with headroom, so stretching for length limits rarely needs another
+        area = next((a for a in self.areas if a.covers(lat_c, lon_c, reach + 600, p["profile"])), None)
+        if area is None:
+            area = self._area(lat_c, lon_c, 1.4 * reach + 2000, p["profile"])
         opts = dict(corridor=float(p["corridor"]), smooth=float(p["smooth"]),
                     signal_penalty=float(p["signal_penalty"]))
-        for attempt in range(2):
-            nodes, scale, length, capped = self._fit(area, sketch, reach, closed, lo, hi, opts)
-            if not capped or attempt:
-                break
+        note = None
+        nodes, scale, length, capped = self._fit(area, sketch, reach, closed, lo, hi, opts)
+        if capped:
             # needed more stretch than the loaded area allows: load a bigger one
-            area = self._area(lat_c, lon_c, reach + 2 * reach * (MAX_STRETCH - 1) + 1300, p["profile"])
-            if self._max_stretch(area, sketch) <= scale + 1e-3:
-                break
+            try:
+                bigger = self._area(lat_c, lon_c, reach + 2 * reach * (MAX_STRETCH - 1) + 1300, p["profile"])
+            except Exception as e:  # keep the best route we have
+                note = f"Could not load more map data to stretch further ({e})"
+            else:
+                if self._max_stretch(bigger, sketch) > scale + 1e-3:
+                    area = bigger
+                    nodes, scale, length, capped = self._fit(area, sketch, reach, closed, lo, hi, opts)
         x, y = area.proj.to_xy(sketch[:, 0], sketch[:, 1])
         base = np.column_stack([x, y])
         origin = base[0].copy()
-        return self._describe(area, nodes, base, origin, scale, closed, lo, hi, p, t0)
+        result = self._describe(area, nodes, base, origin, scale, closed, lo, hi, p, t0)
+        result["note"] = note
+        return result
 
     @staticmethod
     def _max_stretch(area, sketch):

@@ -697,7 +697,10 @@ function replan(i, delay = 450){
                                                    body: JSON.stringify(planParams(o))});
       if (planSeq[o.id] !== seq) return;  // a newer edit is on its way
       o.result = r;
-    } catch (e) { if (planSeq[o.id] === seq) o.error = e.message; }
+    } catch (e) {
+      if (planSeq[o.id] === seq)
+        o.error = e instanceof TypeError ? 'Lost connection to the gpxshaper server – is it still running? Edit the sketch to try again.' : e.message;
+    }
     finally {
       clearTimeout(slow);
       if (planSeq[o.id] === seq) { o.busy = false; o.busyMsg = null; renderPlan(); drawPlan(); savePlan(); }
@@ -941,6 +944,7 @@ function optCard(o, i, shared){
     const scaled = Math.abs(r.scale - 1) > 0.001
       ? `${fit ? ' · ' : ''}sketch ${r.scale > 1 ? 'stretched' : 'shrunk'} ${Math.round(Math.abs(r.scale - 1) * 100)}%` : '';
     status = fit || scaled ? `<div class="status">${fit}${scaled}</div>` : '';
+    if (r.note) status += `<div class="status warn">${esc(r.note)}</div>`;
   }
   const many = plan.options.filter(x => x.result && x.visible !== false).length > 1 && o.visible !== false;
   return `
