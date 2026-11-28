@@ -10,18 +10,37 @@ python -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
 ```
 
-## Run
+## Interactive page (recommended)
 
 ```powershell
-.venv\Scripts\python -m gpxshaper --lat 61.4978 --lon 23.7610 --distance 21.1 --shape heart --anchors 24
+.venv\Scripts\python -m gpxshaper serve
 ```
 
-Each run is stored in `out/runs/<timestamp>/` (GPX per candidate + `run.json`
-with the settings and results). `out/index.html` is a map viewer for all runs:
-the left panel shows the selected run's routes and settings (with the exact
-command to reproduce it), and the **History** tab lists every earlier run.
-Open it directly, or via a local server:
-`.venv\Scripts\python -m http.server 8765 --directory out`.
+Opens http://localhost:8765/ (local only). The left panel has three tabs:
+
+- **Search** – pick the start area (address, postal code, or click/drag the
+  pin), distance, shape, run/bike, laps to compare, how far the shape's centre
+  may be (blue circle), areas to avoid (by name or by clicking the map, red
+  circles), how strongly to avoid traffic lights, plus advanced tuning. Press
+  **Find routes** to run the search with live progress (and Cancel).
+- **Routes** – the selected run's candidates on the map, GPX downloads, its
+  settings and the equivalent command line. *Adjust settings & search again*
+  copies the settings back into the Search tab.
+- **History** – every earlier run, newest first.
+
+Map data stays in memory while the server runs, so repeat searches in the same
+area take seconds. Options: `--port`, `--out`, `--no-browser`.
+
+## Command line
+
+```powershell
+.venv\Scripts\python -m gpxshaper --lat 61.4978 --lon 23.7610 --distance 21.1 --shape heart
+```
+
+Each run (from either the page or the command line) is stored in
+`out/runs/<timestamp>/` (GPX per candidate + `run.json` with the settings and
+results) and shows up in the page's History. `out/index.html` also works as a
+read-only viewer when opened straight from disk.
 
 ### Location and centre limit
 
@@ -73,4 +92,8 @@ Other options: `--profile bike`, `--country se`, `--rotations -30,0,30`,
    from the outline and with reuse. Out-and-back spurs are removed.
 4. **Distance fit** – rescales the shape (secant steps) until the routed
    length is within 1.5 % of the target.
-5. **Ranking** – shape error (relative to width) + length error + reuse.
+5. **Ranking** – shape error (relative to width) + length error + reuse +
+   sharp turns + traffic lights.
+
+Code: `pipeline.py` (the search), `server.py` (local web server + job API),
+`viewer.html` (the page), `fit.py`, `osm.py`, `shapes.py`, `export.py`, `geocode.py`.

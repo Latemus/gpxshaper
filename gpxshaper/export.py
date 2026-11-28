@@ -48,8 +48,8 @@ def write_run(out: Path, run: dict, gpx_files: dict) -> Path:
     return out / "index.html"
 
 
-def rebuild_index(out: Path):
-    """Summarise every stored run (newest first) into out/runs/index.js."""
+def list_runs(out: Path) -> list:
+    """Summaries of every stored run, newest first."""
     runs = []
     for f in (out / "runs").glob("*/run.json"):
         try:
@@ -64,4 +64,9 @@ def rebuild_index(out: Path):
             "best": best and {k: best[k] for k in ("length_km", "laps", "lap_km", "shape_err_rel", "signals")},
         })
     runs.sort(key=lambda r: r["created"], reverse=True)
-    (out / "runs" / "index.js").write_text(_js("GPXSHAPER_RUNS", runs), encoding="utf-8")
+    return runs
+
+
+def rebuild_index(out: Path):
+    """Write the run summaries to out/runs/index.js (for opening from disk)."""
+    (out / "runs" / "index.js").write_text(_js("GPXSHAPER_RUNS", list_runs(out)), encoding="utf-8")

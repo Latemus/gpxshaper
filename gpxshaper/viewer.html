@@ -5,12 +5,14 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
-  :root{--accent:#d6336c;--accent-soft:#d6336c1a;--ink:#202124;--muted:#5f6368;--line:#e3e5e8;--bg:#f6f7f9}
+  :root{--accent:#d6336c;--accent-dark:#a61e4d;--accent-soft:#d6336c1a;--ink:#202124;--muted:#5f6368;
+        --line:#e3e5e8;--bg:#f6f7f9;--blue:#1c7ed6;--red:#e03131}
   *{box-sizing:border-box}
   html,body{margin:0;height:100%;font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink)}
   #panel{position:absolute;top:0;left:0;bottom:0;width:400px;display:flex;flex-direction:column;
          background:#fff;box-shadow:2px 0 10px #0002;z-index:1000}
   #map{position:absolute;top:0;right:0;bottom:0;left:400px}
+  #map.picking{cursor:crosshair}
   header{padding:14px 16px 0;border-bottom:1px solid var(--line)}
   .brand{font-weight:700;font-size:18px;letter-spacing:-.2px}
   .brand span{color:var(--accent)}
@@ -18,6 +20,7 @@
   .tab{border:0;background:none;padding:9px 12px;font:inherit;font-weight:600;color:var(--muted);
        border-bottom:3px solid transparent;cursor:pointer}
   .tab.on{color:var(--accent);border-bottom-color:var(--accent)}
+  .tab[hidden]{display:none}
   .count{background:var(--bg);border-radius:9px;padding:0 6px;font-size:12px;margin-left:4px}
   .view{flex:1;overflow:auto;padding:14px 16px}
   .view[hidden]{display:none}
@@ -29,14 +32,21 @@
   .cmd{display:flex;gap:6px;margin-top:8px}
   .cmd code{flex:1;font-size:11.5px;background:#fff;border:1px solid var(--line);border-radius:6px;
             padding:5px 7px;overflow-x:auto;white-space:nowrap}
-  button.small{border:1px solid var(--line);background:#fff;border-radius:6px;font:inherit;font-size:12px;cursor:pointer}
+  button{font:inherit;cursor:pointer}
+  button.small{border:1px solid var(--line);background:#fff;border-radius:6px;font-size:12px;padding:3px 8px}
+  button.small:hover{background:var(--bg)}
+  button.primary{width:100%;border:0;border-radius:22px;background:var(--accent);color:#fff;font-weight:600;
+                 padding:11px;font-size:15px}
+  button.primary:hover{background:var(--accent-dark)}
+  button.primary:disabled{background:#c9ccd1;cursor:default}
+  button.ghost{border:1px solid var(--line);background:#fff;border-radius:18px;padding:6px 12px}
   label.toggle{display:flex;gap:6px;align-items:center;margin:4px 0 12px;color:var(--muted)}
   .card{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;cursor:pointer;background:#fff}
   .card:hover{border-color:#c5c9ce}
   .card.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
   .card .top{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
   .card b{font-size:15px}
-  .pill{background:var(--accent-soft);color:#a61e4d;border-radius:10px;padding:0 8px;font-size:12px;white-space:nowrap}
+  .pill{background:var(--accent-soft);color:var(--accent-dark);border-radius:10px;padding:0 8px;font-size:12px;white-space:nowrap}
   .m{display:grid;grid-template-columns:auto 1fr;gap:1px 12px;color:#444;margin-top:6px;font-size:13px}
   a{color:var(--accent)}
   .hist .when{font-size:12px;color:var(--muted)}
@@ -44,48 +54,93 @@
   .chip{background:var(--bg);border-radius:10px;padding:1px 8px;font-size:12px;color:#444}
   .best{margin-top:6px;font-size:13px}
   .empty{color:var(--muted);padding:20px 0}
+  .row-actions{display:flex;gap:8px;margin-bottom:12px}
+  /* search form */
+  .field{margin-bottom:14px}
+  .field > .lbl{display:flex;justify-content:space-between;font-weight:600;margin-bottom:5px}
+  .field > .lbl output, .field > .lbl .val{font-weight:400;color:var(--muted)}
+  .hint{font-size:12px;color:var(--muted);margin-top:4px}
+  input[type=text],input[type=number]{font:inherit;border:1px solid #cfd3d8;border-radius:8px;padding:7px 9px;width:100%}
+  input[type=text]:focus,input[type=number]:focus{outline:2px solid var(--accent-soft);border-color:var(--accent)}
+  input[type=range]{width:100%;accent-color:var(--accent)}
+  .inline{display:flex;gap:6px;align-items:center}
+  .inline input[type=number]{width:90px}
+  .seg{display:flex;flex-wrap:wrap;gap:6px}
+  .seg button{border:1px solid #cfd3d8;background:#fff;border-radius:16px;padding:4px 12px}
+  .seg button.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent-dark);font-weight:600}
+  .found{font-size:12px;color:#2b8a3e;margin-top:4px}
+  .err{font-size:12px;color:var(--red);margin-top:4px}
+  .avoid-item{display:flex;align-items:center;gap:6px;background:var(--bg);border-radius:8px;padding:5px 8px;margin-top:6px;font-size:13px}
+  .avoid-item .name{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .avoid-item input{width:64px;padding:3px 6px}
+  .x{border:0;background:none;color:var(--muted);font-size:16px;line-height:1;padding:0 2px}
+  .x:hover{color:var(--red)}
+  .progress{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:12px}
+  .bar{height:6px;background:var(--bg);border-radius:3px;overflow:hidden;margin:8px 0}
+  .bar div{height:100%;background:var(--accent);width:0;transition:width .4s}
+  .log{font:11.5px/1.4 ui-monospace,Consolas,monospace;color:#555;max-height:140px;overflow:auto;white-space:pre-wrap;margin-top:6px}
+  .banner{position:absolute;top:12px;left:50%;transform:translateX(-50%);background:#202124;color:#fff;
+          padding:7px 14px;border-radius:18px;font-size:13px;z-index:1000;pointer-events:none}
+  .banner[hidden]{display:none}
   @media (max-width:720px){
-    #panel{width:auto;right:0;bottom:auto;height:50%}
-    #map{left:0;top:50%}
+    #panel{width:auto;right:0;bottom:auto;height:55%}
+    #map{left:0;top:55%}
   }
 </style></head><body>
 <aside id="panel">
   <header>
     <div class="brand">gpx<span>shaper</span></div>
     <nav class="tabs">
+      <button class="tab" data-view="search" hidden>Search</button>
       <button class="tab on" data-view="routes">Routes</button>
       <button class="tab" data-view="history">History<span class="count" id="histCount">0</span></button>
     </nav>
   </header>
+  <section class="view" id="search" hidden></section>
   <section class="view" id="routes"></section>
   <section class="view hist" id="history" hidden></section>
 </aside>
-<div id="map"></div>
-<script src="runs/index.js"></script>
+<div id="map"><div class="banner" id="banner" hidden></div></div>
+<script src="runs/index.js" onerror="void 0"></script>
 <script>
-const RUNS = window.GPXSHAPER_RUNS || [];
-const cache = {};
-let run = null, sel = 0, showTpl = true;
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmtDate = iso => new Date(iso).toLocaleString(undefined, {dateStyle:'medium', timeStyle:'short'});
 
+let SERVER = false, RUNS = window.GPXSHAPER_RUNS || [], DEFAULTS = {}, SHAPES = ['heart', 'circle', 'star'];
+const cache = {};
+let run = null, sel = 0, showTpl = true, tab = 'routes';
+
+// ---------- map ----------
 const map = L.map('map', {zoomControl:false}).setView([61.4978, 23.761], 12);
 L.control.zoom({position:'topright'}).addTo(map);
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
   {maxZoom:19, attribution:'&copy; OpenStreetMap contributors'}).addTo(map);
-const runLayer = L.layerGroup().addTo(map), routeLayer = L.layerGroup().addTo(map);
+const runLayer = L.layerGroup().addTo(map), routeLayer = L.layerGroup().addTo(map), searchLayer = L.layerGroup();
 
 // ---------- tabs ----------
 function setTab(name){
+  tab = name;
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.view === name));
   document.querySelectorAll('.view').forEach(v => v.hidden = v.id !== name);
+  if (name === 'search') {
+    map.removeLayer(runLayer); map.removeLayer(routeLayer); searchLayer.addTo(map); drawSearch(true);
+  } else {
+    map.removeLayer(searchLayer); runLayer.addTo(map); routeLayer.addTo(map); setPicking(null);
+  }
 }
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => setTab(t.dataset.view));
 
-// ---------- loading ----------
+// ---------- data access (server API or static files) ----------
+async function fetchJSON(url, opts){
+  const r = await fetch(url, opts);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+  return data;
+}
 function loadRun(id){
   if (cache[id]) return Promise.resolve(cache[id]);
+  if (SERVER) return fetchJSON(`runs/${encodeURIComponent(id)}/run.json`).then(r => cache[id] = r);
   return new Promise((ok, fail) => {
     const s = document.createElement('script');
     s.src = `runs/${encodeURIComponent(id)}/run.js`;
@@ -94,13 +149,14 @@ function loadRun(id){
     document.head.appendChild(s);
   });
 }
+async function refreshRuns(){ if (SERVER) RUNS = await fetchJSON('api/runs'); renderHistory(); }
 
 async function openRun(id, cand = 0){
   try { run = await loadRun(id); } catch (e) { $('routes').innerHTML = `<p class="empty">${esc(e.message)}</p>`; return; }
   drawRun(); renderRoutes(); renderHistory(); show(Math.min(cand, run.results.length - 1));
 }
 
-// ---------- map ----------
+// ---------- routes view ----------
 function drawRun(){
   runLayer.clearLayers();
   const O = run.origin;
@@ -111,7 +167,8 @@ function drawRun(){
     fillColor:'#e03131', fillOpacity:.08}).bindTooltip('Avoided: ' + esc(a.name)).addTo(runLayer));
 }
 
-function show(i){
+function show(i, fit = true){
+  if (!run || !run.results.length) return;
   sel = i;
   const c = run.results[i];
   routeLayer.clearLayers();
@@ -122,12 +179,11 @@ function show(i){
   (c.signal_pts || []).forEach(p => L.circleMarker(p, {radius:5, color:'#f08c00', fillColor:'#ffd43b',
     fillOpacity:1, weight:2}).bindTooltip('Traffic light').addTo(routeLayer));
   map.invalidateSize();
-  map.fitBounds(line.getBounds(), {padding:[30,30], animate:false});
+  if (fit) map.fitBounds(line.getBounds(), {padding:[30,30], animate:false});
   document.querySelectorAll('#routes .card').forEach((e, j) => e.classList.toggle('on', j === i));
   history.replaceState(null, '', `#run=${run.id}&c=${i}`);
 }
 
-// ---------- panels ----------
 function settingsRows(s){
   const rows = [
     ['Location', s.location],
@@ -149,14 +205,16 @@ function renderRoutes(){
   $('routes').innerHTML = `
     <h2>${esc(run.title)}</h2>
     <div class="sub">${esc(fmtDate(run.created))} · ${esc(s.location)}</div>
+    ${SERVER ? `<div class="row-actions"><button class="ghost" id="adjust">Adjust settings &amp; search again</button></div>` : ''}
     <details>
       <summary>Settings</summary>
       <div class="kv">${settingsRows(s)}</div>
-      <div class="cmd"><code id="cmd">${esc(run.command)}</code>
+      <div class="cmd"><code>${esc(run.command)}</code>
         <button class="small" id="copy" title="Copy command">Copy</button></div>
       <div class="sub" style="margin:6px 0 0">${run.n_routed} routes tried in ${run.duration_s} s</div>
     </details>
     <label class="toggle"><input type="checkbox" id="tpl" ${showTpl ? 'checked' : ''}> Show ideal shape</label>
+    ${run.results.length ? '' : '<p class="empty">No routes found with these settings.</p>'}
     ${run.results.map((c, i) => `
       <div class="card" data-i="${i}">
         <div class="top"><b>#${i + 1} &nbsp;${c.length_km.toFixed(2)} km</b>
@@ -171,8 +229,9 @@ function renderRoutes(){
           <span>GPX</span><span><a href="runs/${esc(run.id)}/${esc(c.gpx)}" download>download</a></span>
         </div>
       </div>`).join('')}`;
-  $('tpl').onchange = e => { showTpl = e.target.checked; show(sel); };
+  $('tpl').onchange = e => { showTpl = e.target.checked; show(sel, false); };
   $('copy').onclick = () => navigator.clipboard.writeText(run.command).then(() => $('copy').textContent = 'Copied');
+  if ($('adjust')) $('adjust').onclick = () => { formFromSettings(run.settings); setTab('search'); };
   document.querySelectorAll('#routes .card').forEach(el => el.onclick = e => {
     if (e.target.closest('a')) return;
     show(+el.dataset.i);
@@ -207,13 +266,304 @@ function renderHistory(){
   });
 }
 
-// ---------- start ----------
-const hash = new URLSearchParams(location.hash.slice(1));
-renderHistory();
-if (!RUNS.length) {
-  $('routes').innerHTML = '<p class="empty">No runs yet. Generate one with <code>python -m gpxshaper</code>.</p>';
-} else {
-  const want = RUNS.find(r => r.id === hash.get('run')) ? hash.get('run') : RUNS[0].id;
-  openRun(want, +(hash.get('c') || 0));
+// ---------- search form (server mode only) ----------
+const form = {  // current search state
+  locText: '', lat: 61.4978, lon: 23.761, locName: 'Central Tampere', usesText: false,
+  distance: 21.1, shape: 'heart', profile: 'run', laps: [1, 2, 3], max_center_km: 4,
+  avoid: [],   // {name, lat, lon, radius_km} or {place, radius_km, lat?, lon?}
+  signal_penalty: 1000, smooth: 2, corridor: 25, candidates: 10, top: 5, anchors: 24, rotations: '-20,-10,0,10,20',
+};
+let picking = null, pin = null, job = null, pollTimer = null;
+
+function setPicking(mode){
+  picking = mode;
+  $('map').classList.toggle('picking', !!mode);
+  $('banner').hidden = !mode;
+  $('banner').textContent = mode === 'start' ? 'Click the map to set the start area'
+                          : mode === 'avoid' ? 'Click the map to add an area to avoid' : '';
 }
+
+map.on('click', e => {
+  if (tab !== 'search') return;
+  if (picking === 'avoid') {
+    form.avoid.push({name: `${e.latlng.lat.toFixed(4)}, ${e.latlng.lng.toFixed(4)}`,
+                     lat: e.latlng.lat, lon: e.latlng.lng, radius_km: 1});
+    setPicking(null); renderAvoid(); drawSearch();
+  } else {
+    setStart(e.latlng.lat, e.latlng.lng, `${e.latlng.lat.toFixed(4)}, ${e.latlng.lng.toFixed(4)}`, false);
+    setPicking(null);
+  }
+});
+
+function setStart(lat, lon, name, usesText){
+  Object.assign(form, {lat, lon, locName: name, usesText});
+  if (!usesText) { form.locText = ''; if ($('locText')) $('locText').value = ''; }
+  if ($('locInfo')) $('locInfo').innerHTML = `<div class="found">📍 ${esc(name)}</div>`;
+  drawSearch(true);
+}
+
+function drawSearch(pan = false){
+  searchLayer.clearLayers();
+  pin = L.marker([form.lat, form.lon], {draggable:true}).addTo(searchLayer).bindTooltip('Start area (drag to move)');
+  pin.on('dragend', () => { const p = pin.getLatLng(); setStart(p.lat, p.lng, `${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}`, false); });
+  // the shape itself can reach beyond the centre limit, so frame a bit more than the circle
+  const reach = form.max_center_km * 1000 + form.distance * 1000 / Math.max(1, Math.min(...form.laps, 3)) / 6;
+  L.circle([form.lat, form.lon], {radius: Math.max(form.max_center_km * 1000, 1), color:'#1c7ed6', weight:1.5,
+    fillOpacity:.05, dashArray:'4 4', interactive:false}).addTo(searchLayer);
+  form.avoid.filter(a => a.lat != null).forEach(a =>
+    L.circle([a.lat, a.lon], {radius: a.radius_km * 1000, color:'#e03131', weight:1.5, fillColor:'#e03131',
+      fillOpacity:.1, interactive:false}).addTo(searchLayer));
+  if (pan) map.fitBounds(L.latLng(form.lat, form.lon).toBounds(reach * 2), {padding:[20, 20]});
+}
+
+function seg(id, options, value, multi = false){
+  return `<div class="seg" id="${id}">${options.map(([v, label]) => {
+    const on = multi ? value.includes(v) : value === v;
+    return `<button type="button" data-v="${esc(v)}" class="${on ? 'on' : ''}">${esc(label)}</button>`;
+  }).join('')}</div>`;
+}
+
+function renderSearch(){
+  $('search').innerHTML = `
+    <div class="field">
+      <div class="lbl">Start area</div>
+      <div class="inline">
+        <input type="text" id="locText" placeholder="Address or postal code" value="${esc(form.locText)}">
+        <button type="button" class="small" id="locFind">Find</button>
+      </div>
+      <div id="locInfo"><div class="found">📍 ${esc(form.locName)}</div></div>
+      <div class="hint">…or click / drag the pin on the map.</div>
+    </div>
+    <div class="field">
+      <div class="lbl">Distance <span class="val">km</span></div>
+      <div class="inline">
+        <input type="number" id="distance" min="0.5" max="300" step="0.1" value="${form.distance}">
+        ${seg('distQuick', [['5', '5'], ['10', '10'], ['21.1', 'Half'], ['42.2', 'Marathon']], String(form.distance))}
+      </div>
+    </div>
+    <div class="field"><div class="lbl">Shape</div>
+      ${seg('shape', SHAPES.map(s => [s, s[0].toUpperCase() + s.slice(1)]), form.shape)}</div>
+    <div class="field"><div class="lbl">Activity</div>
+      ${seg('profile', [['run', 'Run / walk'], ['bike', 'Bike']], form.profile)}</div>
+    <div class="field"><div class="lbl">Laps to compare</div>
+      ${seg('laps', [[1, '1 lap'], [2, '2 laps'], [3, '3 laps'], [4, '4 laps']], form.laps, true)}
+      <div class="hint">Smaller shapes run several times often look cleaner.</div></div>
+    <div class="field">
+      <div class="lbl">Shape centre within <output id="mcOut">${form.max_center_km} km</output></div>
+      <input type="range" id="max_center_km" min="0" max="10" step="0.5" value="${form.max_center_km}">
+      <div class="hint">Blue circle on the map. 0 = centred exactly on the start area.</div>
+    </div>
+    <div class="field">
+      <div class="lbl">Avoid areas</div>
+      <div class="inline">
+        <input type="text" id="avoidText" placeholder="Place, e.g. Keskustori, Tampere">
+        <input type="number" id="avoidKm" min="0.1" max="20" step="0.1" value="1" title="radius km">
+        <button type="button" class="small" id="avoidAdd">Add</button>
+      </div>
+      <div class="hint"><button type="button" class="small" id="avoidPick">Pick on map</button> &nbsp;radius in km</div>
+      <div id="avoidList"></div>
+      <div id="avoidErr"></div>
+    </div>
+    <div class="field">
+      <div class="lbl">Avoid traffic lights <output id="spOut"></output></div>
+      <input type="range" id="signal_penalty" min="0" max="2000" step="100" value="${form.signal_penalty}">
+    </div>
+    <details>
+      <summary>Advanced</summary>
+      <div class="field" style="margin-top:10px">
+        <div class="lbl">Smoothing <output id="smOut">${form.smooth}</output></div>
+        <input type="range" id="smooth" min="0" max="4" step="0.5" value="${form.smooth}">
+        <div class="hint">Prefer paths running along the outline (fewer zigzags).</div>
+      </div>
+      <div class="field">
+        <div class="lbl">Corridor <output id="coOut">${form.corridor} m</output></div>
+        <input type="range" id="corridor" min="10" max="80" step="5" value="${form.corridor}">
+        <div class="hint">How far the route may drift from the outline. Lower = tighter shape, more detours.</div>
+      </div>
+      <div class="field"><div class="lbl">Candidates per lap count</div>
+        <input type="number" id="candidates" min="1" max="30" value="${form.candidates}"></div>
+      <div class="field"><div class="lbl">Results to keep</div>
+        <input type="number" id="top" min="1" max="15" value="${form.top}"></div>
+      <div class="field"><div class="lbl">Anchor points</div>
+        <input type="number" id="anchors" min="8" max="64" value="${form.anchors}"></div>
+      <div class="field"><div class="lbl">Rotations (degrees)</div>
+        <input type="text" id="rotations" value="${esc(form.rotations)}"></div>
+    </details>
+    <button class="primary" id="go">Find routes</button>
+    <div id="formErr"></div>
+    <div id="progress"></div>`;
+
+  const num = (id, key, out, fmt = v => v) => {
+    $(id).oninput = e => { form[key] = +e.target.value; if (out) $(out).textContent = fmt(form[key]); if (key === 'max_center_km') drawSearch(); };
+  };
+  num('distance', 'distance');
+  num('max_center_km', 'max_center_km', 'mcOut', v => `${v} km`);
+  num('signal_penalty', 'signal_penalty', 'spOut', spLabel);
+  num('smooth', 'smooth', 'smOut');
+  num('corridor', 'corridor', 'coOut', v => `${v} m`);
+  num('candidates', 'candidates'); num('top', 'top'); num('anchors', 'anchors');
+  $('rotations').oninput = e => form.rotations = e.target.value;
+  $('spOut').textContent = spLabel(form.signal_penalty);
+  $('distance').addEventListener('input', () => markSeg('distQuick', String(form.distance)));
+
+  segHandler('distQuick', v => { form.distance = +v; $('distance').value = v; });
+  segHandler('shape', v => form.shape = v);
+  segHandler('profile', v => form.profile = v);
+  document.querySelectorAll('#laps button').forEach(b => b.onclick = () => {
+    const v = +b.dataset.v;
+    form.laps = form.laps.includes(v) ? form.laps.filter(x => x !== v) : [...form.laps, v].sort();
+    b.classList.toggle('on', form.laps.includes(v));
+  });
+
+  $('locText').oninput = e => form.locText = e.target.value;
+  $('locText').onkeydown = e => { if (e.key === 'Enter') findLocation(); };
+  $('locFind').onclick = findLocation;
+  $('avoidAdd').onclick = addAvoidByName;
+  $('avoidText').onkeydown = e => { if (e.key === 'Enter') addAvoidByName(); };
+  $('avoidPick').onclick = () => setPicking(picking === 'avoid' ? null : 'avoid');
+  $('go').onclick = startSearch;
+  renderAvoid();
+  renderProgress();
+}
+
+const spLabel = v => v == 0 ? 'off' : v <= 400 ? `low (${v} m)` : v <= 1000 ? `medium (${v} m)` : `high (${v} m)`;
+function markSeg(id, v){ document.querySelectorAll(`#${id} button`).forEach(b => b.classList.toggle('on', b.dataset.v === v)); }
+function segHandler(id, set){
+  document.querySelectorAll(`#${id} button`).forEach(b => b.onclick = () => { set(b.dataset.v); markSeg(id, b.dataset.v); });
+}
+
+const isPostcode = t => /^\d{5}$/.test(t.trim());
+async function findLocation(){
+  const t = form.locText.trim();
+  if (!t) return;
+  $('locInfo').innerHTML = '<div class="hint">Searching…</div>';
+  const q = isPostcode(t) ? `postcode=${encodeURIComponent(t)}` : `q=${encodeURIComponent(t)}`;
+  try {
+    const r = await fetchJSON(`api/geocode?${q}`);
+    setStart(r.lat, r.lon, r.name.split(', ').slice(0, 3).join(', '), true);
+    map.setView([r.lat, r.lon], 12);
+  } catch (e) { $('locInfo').innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+}
+
+async function addAvoidByName(){
+  const t = $('avoidText').value.trim(), km = +$('avoidKm').value || 1;
+  if (!t) return;
+  $('avoidErr').innerHTML = '<div class="hint">Searching…</div>';
+  try {
+    const r = await fetchJSON(`api/geocode?q=${encodeURIComponent(t)}`);
+    form.avoid.push({place: t, name: r.name.split(', ').slice(0, 2).join(', '), lat: r.lat, lon: r.lon, radius_km: km});
+    $('avoidText').value = ''; $('avoidErr').innerHTML = '';
+    renderAvoid(); drawSearch();
+  } catch (e) { $('avoidErr').innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+}
+
+function renderAvoid(){
+  $('avoidList').innerHTML = form.avoid.map((a, i) => `
+    <div class="avoid-item">
+      <span class="name" title="${esc(a.name)}">⛔ ${esc(a.name)}</span>
+      <input type="number" min="0.1" max="20" step="0.1" value="${a.radius_km}" data-i="${i}"> km
+      <button type="button" class="x" data-i="${i}" title="Remove">×</button>
+    </div>`).join('');
+  document.querySelectorAll('#avoidList input').forEach(el => el.oninput = () => {
+    form.avoid[+el.dataset.i].radius_km = +el.value || 0.1; drawSearch();
+  });
+  document.querySelectorAll('#avoidList .x').forEach(el => el.onclick = () => {
+    form.avoid.splice(+el.dataset.i, 1); renderAvoid(); drawSearch();
+  });
+}
+
+function formFromSettings(s){
+  Object.assign(form, {
+    lat: s.lat, lon: s.lon, locName: s.location,
+    locText: s.postcode || s.address || '', usesText: !!(s.postcode || s.address),
+    distance: s.distance_km, shape: s.shape, profile: s.profile, laps: [...s.laps],
+    max_center_km: s.max_center_km, signal_penalty: s.signal_penalty, smooth: s.smooth, corridor: s.corridor,
+    candidates: s.candidates, top: s.top, anchors: s.anchors, rotations: s.rotations,
+    avoid: (s.avoid || []).map(a => ({name: a.name, lat: a.latlon[0], lon: a.latlon[1], radius_km: a.radius_km})),
+  });
+  renderSearch();
+}
+
+function searchParams(){
+  const p = {
+    distance: form.distance, shape: form.shape, profile: form.profile, laps: form.laps,
+    max_center_km: form.max_center_km, signal_penalty: form.signal_penalty, smooth: form.smooth,
+    corridor: form.corridor, candidates: form.candidates, top: form.top, anchors: form.anchors, rotations: form.rotations,
+    avoid: form.avoid.map(a => a.lat != null ? {lat: a.lat, lon: a.lon, radius_km: a.radius_km, name: a.name}
+                                             : {place: a.place, radius_km: a.radius_km}),
+  };
+  const t = form.locText.trim();
+  if (form.usesText && t) { if (isPostcode(t)) p.postcode = t; else p.address = t; }
+  else { p.lat = form.lat; p.lon = form.lon; }
+  return p;
+}
+
+async function startSearch(){
+  $('formErr').innerHTML = '';
+  if (!form.laps.length) { $('formErr').innerHTML = '<div class="err">Pick at least one lap option.</div>'; return; }
+  try {
+    job = await fetchJSON('api/search', {method:'POST', headers:{'Content-Type':'application/json'},
+                                         body: JSON.stringify(searchParams())});
+    renderProgress(); poll();
+  } catch (e) { $('formErr').innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+}
+
+function renderProgress(){
+  const busy = job && job.state === 'running';
+  if ($('go')) { $('go').disabled = busy; $('go').textContent = busy ? 'Searching…' : 'Find routes'; }
+  if (!$('progress')) return;
+  if (!job) { $('progress').innerHTML = ''; return; }
+  const color = job.state === 'error' ? 'var(--red)' : 'var(--accent)';
+  $('progress').innerHTML = `
+    <div class="progress">
+      <div class="inline" style="justify-content:space-between">
+        <b>${{running:'Searching', done:'Done', error:'Failed', cancelled:'Cancelled'}[job.state]}</b>
+        ${busy ? '<button type="button" class="small" id="cancel">Cancel</button>' : ''}
+      </div>
+      <div class="bar"><div style="width:${Math.round((job.progress || 0) * 100)}%;background:${color}"></div></div>
+      <div class="sub" style="margin:0">${esc(job.error || job.message)}</div>
+      <details style="margin:8px 0 0;padding:4px 8px"><summary style="font-weight:400;font-size:12px">Log</summary>
+        <div class="log" id="log">${esc((job.log || []).join('\n'))}</div></details>
+    </div>`;
+  if ($('cancel')) $('cancel').onclick = () => fetchJSON('api/job/cancel', {method:'POST'}).then(j => { job = j; renderProgress(); });
+  const log = $('log'); log.scrollTop = log.scrollHeight;
+}
+
+function poll(){
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(async () => {
+    try { job = await fetchJSON('api/job'); } catch (e) { pollTimer = null; return; }
+    renderProgress();
+    if (job.state === 'running') return poll();
+    if (job.state === 'done' && job.run_id) {
+      await refreshRuns();
+      await openRun(job.run_id);
+      setTab('routes');
+    }
+  }, 1000);
+}
+
+// ---------- start ----------
+(async function init(){
+  try {
+    const st = await fetchJSON('api/status');
+    SERVER = true; DEFAULTS = st.defaults; SHAPES = st.shapes; job = st.job;
+    RUNS = await fetchJSON('api/runs');
+  } catch (e) { SERVER = false; }
+
+  document.querySelector('.tab[data-view=search]').hidden = !SERVER;
+  if (SERVER) renderSearch();
+  renderHistory();
+
+  const hash = new URLSearchParams(location.hash.slice(1));
+  if (RUNS.length) {
+    const want = RUNS.find(r => r.id === hash.get('run')) ? hash.get('run') : RUNS[0].id;
+    await openRun(want, +(hash.get('c') || 0));
+  } else {
+    $('routes').innerHTML = SERVER ? '<p class="empty">No routes yet — set up a search in the Search tab.</p>'
+      : '<p class="empty">No runs yet. Generate one with <code>python -m gpxshaper</code>, or start the interactive page with <code>python -m gpxshaper serve</code>.</p>';
+  }
+  if (SERVER && (!RUNS.length || (job && job.state === 'running') || !hash.get('run'))) setTab('search');
+  if (job && job.state === 'running') poll();
+})();
 </script></body></html>

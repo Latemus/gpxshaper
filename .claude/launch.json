@@ -2,10 +2,10 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "viewer",
-      "runtimeExecutable": "python",
-      "runtimeArgs": ["-m", "http.server", "8765", "--directory", "C:/Projektit/gpxshaper/out"],
-      "port": 8765
+      "name": "gpxshaper",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "gpxshaper", "serve", "--no-browser", "--port", "8770"],
+      "port": 8770
     }
   ]
 }
